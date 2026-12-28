@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# Turborepo
+.turbo/
+
+# Tests and logs
+coverage/
+logs/
+*.log
+
+# Local environment files (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Local uploads and databases
+uploads/
+*.sqlite
+*.db
+
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

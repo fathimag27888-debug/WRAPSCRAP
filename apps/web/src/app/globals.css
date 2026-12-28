@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-emerald: #0b6b43;
+  --brand-forest: #064e3b;
+  --brand-lime: #a3e635;
+  --brand-soft: #f7faf7;
+  --brand-charcoal: #202a25;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-softBg text-charcoal antialiased;
+  font-family: var(--font-inter), Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-jakarta), 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
+}
+
+::selection {
+  background: #a3e635;
+  color: #064e3b;
+}
+
+@layer components {
+  .container-page {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-emeraldBrand px-5 py-3 text-sm font-bold text-white shadow-soft transition-all duration-200 hover:bg-forest hover:shadow-lift active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-lime {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-limeBrand px-5 py-3 text-sm font-extrabold text-forest shadow-soft transition-all duration-200 hover:bg-lime-300 hover:shadow-lift active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-900/10 bg-white px-5 py-3 text-sm font-bold text-ink transition-all duration-200 hover:border-emeraldBrand/30 hover:bg-emerald-50 active:scale-[0.97];
+  }
+  .card {
+    @apply rounded-3xl border border-emerald-950/[0.06] bg-white shadow-card;
+  }
+  .input {
+    @apply w-full rounded-2xl border border-emerald-950/10 bg-white px-4 py-3 text-sm outline-none transition focus:border-emeraldBrand focus:ring-4 focus:ring-emeraldBrand/10;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-emerald-950/[0.08] bg-white px-3 py-1.5 text-xs font-bold text-charcoal transition hover:border-emeraldBrand/30 hover:text-emeraldBrand;
+  }
+  .chip-active {
+    @apply border-emeraldBrand bg-emeraldBrand text-white hover:text-white;
+  }
+  .eyebrow {
+    @apply text-[11px] font-extrabold uppercase tracking-[0.18em] text-emeraldBrand;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* Subtle custom scrollbar for desktop */
+@media (min-width: 1024px) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #f1f5f1;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #c7ddcf;
+    border-radius: 999px;
+    border: 2px solid #f1f5f1;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #0b6b43;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
