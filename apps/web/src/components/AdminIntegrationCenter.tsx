@@ -21,7 +21,6 @@ import {
   RefreshCw,
   Save,
   ScrollText,
-  Send,
   Settings,
   ShieldCheck,
   Sparkles,

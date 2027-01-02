@@ -93,7 +93,6 @@ export default function TrackPickupPage() {
   const events = detailQ.data?.events ?? [];
   const collector = detailQ.data?.collector;
 
-  const currentIdx = booking ? STATUS_ORDER.indexOf(booking.status) : -1;
   const isTerminalNegative = booking && ['CANCELLED', 'DISPUTED', 'FAILED'].includes(booking.status);
 
   const collectorCoords = useMemo(() => {

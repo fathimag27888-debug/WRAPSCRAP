@@ -9,17 +9,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  FileText,
   Factory,
   IndianRupee,
-  Mail,
-  MessageSquare,
   Package,
   Percent,
-  Plug,
   Search,
   Send,
-  Settings,
   ShieldCheck,
   Tag,
   Truck,
@@ -83,24 +78,6 @@ type IntegrationSettingsDTO = {
   updatedAt?: string;
 };
 
-function SettingsField({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="text-[11px] font-bold text-charcoal/70">{label}</span>
-      <div className="mt-1">{children}</div>
-      {hint && <span className="mt-1 block text-[10px] text-charcoal/45">{hint}</span>}
-    </label>
-  );
-}
-
-type SecretField =
-  | 'brevoSmtpPass'
-  | 'brevoEmailApiKey'
-  | 'brevoSmsApiKey'
-  | 'razorpayKeySecret'
-  | 'razorpayWebhookSecret'
-  | 'geminiApiKey';
-
 const PAGE_SIZE = 10;
 
 function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
@@ -132,10 +109,8 @@ export default function AdminDashboardPage() {
   const [edits, setEdits] = useState<Record<string, { rate: number; fee: number }>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [integrationForm, setIntegrationForm] = useState<Record<string, string>>({});
-  const [secretDraft, setSecretDraft] = useState<Partial<Record<SecretField, string>>>({});
   const [integrationToggles, setIntegrationToggles] = useState({ autoEmailInvoice: true, autoSmsReceipt: true });
   const [integrationBusy, setIntegrationBusy] = useState<string | null>(null);
-  const [testTarget, setTestTarget] = useState({ email: '', sms: '' });
   const [cashbackPercent, setCashbackPercent] = useState('25');
 
   const isAdmin = Boolean(user && user.role === 'ADMIN');
@@ -332,66 +307,6 @@ export default function AdminDashboardPage() {
       setFloatMsg(e instanceof Error ? e.message : 'Could not update pricing');
     } finally {
       setSavingId(null);
-    }
-  }
-
-  async function saveIntegrations() {
-    setIntegrationBusy('save');
-    setFloatMsg(null);
-    try {
-      const secrets = Object.fromEntries(
-        Object.entries(secretDraft).filter(([, value]) => Boolean(value && value.trim())),
-      );
-      await apiFetch('/api/v1/admin/integrations', {
-        method: 'PATCH',
-        body: JSON.stringify({ ...integrationForm, ...integrationToggles, ...secrets }),
-      });
-      setSecretDraft({});
-      setFloatMsg('Integration settings saved. New keys are used immediately.');
-      queryClient.invalidateQueries({ queryKey: ['admin-integrations'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
-    } catch (e) {
-      setFloatMsg(e instanceof Error ? e.message : 'Could not save integration settings');
-    } finally {
-      setIntegrationBusy(null);
-    }
-  }
-
-  async function runIntegrationTest(kind: 'email' | 'sms' | 'gemini' | 'razorpay') {
-    setIntegrationBusy(kind);
-    setFloatMsg(null);
-    try {
-      const res = await apiFetch<{ ok: boolean; message: string }>(`/api/v1/admin/integrations/test/${kind}`, {
-        method: 'POST',
-        body: JSON.stringify(kind === 'email' || kind === 'sms' ? { to: testTarget[kind] } : {}),
-      });
-      setFloatMsg(res.message);
-      queryClient.invalidateQueries({ queryKey: ['admin-integrations'] });
-    } catch (e) {
-      setFloatMsg(e instanceof Error ? e.message : 'Test failed');
-    } finally {
-      setIntegrationBusy(null);
-    }
-  }
-
-  async function resendInvoice(id: string) {
-    setIntegrationBusy(`resend-${id}`);
-    setFloatMsg(null);
-    try {
-      const res = await apiFetch<{ emailStatus: string; smsStatus: string; errors: string[] }>(
-        `/api/v1/admin/invoices/${id}/resend`,
-        { method: 'POST' },
-      );
-      setFloatMsg(
-        res.errors.length > 0
-          ? `Resend finished with problems: ${res.errors.join(' | ')}`
-          : `Invoice sent again. Email: ${res.emailStatus}, SMS: ${res.smsStatus}.`,
-      );
-      queryClient.invalidateQueries({ queryKey: ['admin-invoices'] });
-    } catch (e) {
-      setFloatMsg(e instanceof Error ? e.message : 'Could not resend invoice');
-    } finally {
-      setIntegrationBusy(null);
     }
   }
 

@@ -10,7 +10,6 @@ import {
   Leaf,
   Minus,
   Plus,
-  Recycle,
   ShieldCheck,
   Truck,
   XCircle,
@@ -24,7 +23,7 @@ import {
   categoryForMaterialSlug,
 } from '../../../lib/catalog';
 import { CategoryIllustration } from '../../../components/Visuals';
-import { MaterialCard, MaterialPrice } from '../../../components/MaterialCard';
+import { MaterialCard } from '../../../components/MaterialCard';
 import { useAuth, useBasket, useLocation } from '../../../components/Providers';
 
 export default function MaterialDetailPage() {

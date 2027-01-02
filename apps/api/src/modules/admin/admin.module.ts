@@ -3,10 +3,6 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
 import { AuditLog, User, CollectorProfile, RecyclerProfile, Booking, Payment, Settlement, PurchaseOrder } from '../../database/entities';
 import { In, Not } from 'typeorm';
-import { IntegrationConfigService } from '../integration-center/integration-config.service';
-import { IntegrationCenterModule } from '../integration-center/integration-center.module';
-import { IntegrationsModule } from '../integrations/integrations.module';
-import { IntegrationSettingsService } from '../integrations/integration-settings.service';
 
 @ApiTags('admin')
 @ApiBearerAuth()
@@ -14,11 +10,6 @@ import { IntegrationSettingsService } from '../integrations/integration-settings
 @Roles('ADMIN')
 @Controller('api/v1/admin')
 export class AdminController {
-  constructor(
-    private integrationConfig: IntegrationConfigService,
-    private integrationSettings: IntegrationSettingsService,
-  ) {}
-
   @Get('overview')
   async overview() {
     const [
@@ -170,6 +161,6 @@ export class AdminController {
   }
 }
 @Module({
-  imports: [IntegrationCenterModule, IntegrationsModule],
   controllers: [AdminController],
-})export class AdminModule {}
+})
+export class AdminModule {}

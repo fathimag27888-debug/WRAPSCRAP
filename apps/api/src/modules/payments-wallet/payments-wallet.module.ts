@@ -16,7 +16,7 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { razorpayVerifySchema } from '@wrapscrap/validation';
 import { env } from '../../config/env';
-import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
+import { JwtAuthGuard } from '../../common/guards';
 import { ZodValidationPipe } from '../../common/zod.pipe';
 import { BillingService } from '../integrations/billing.service';
 import { hasValidRazorpayKeys, IntegrationSettingsService } from '../integrations/integration-settings.service';
