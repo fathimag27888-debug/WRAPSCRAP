@@ -79,6 +79,7 @@ export const createBookingSchema = z.object({
         estimatedQty: z.number().positive().max(50000),
         condition: z.string().trim().max(60).optional(),
         note: z.string().trim().max(200).optional(),
+        customName: z.string().trim().max(100).optional(),
       }),
     )
     .min(1, 'Select at least one waste or scrap item'),

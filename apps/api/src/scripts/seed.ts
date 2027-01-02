@@ -1,18 +1,19 @@
-import mongoose from 'mongoose';
+import 'reflect-metadata';
 import * as bcrypt from 'bcryptjs';
+import { DataSource } from 'typeorm';
 import { DEFAULT_SERVICE_ZONES } from '@wrapscrap/config';
 import { env } from '../config/env';
 import {
-  CollectorProfileSchema,
-  CouponSchema,
-  CustomerProfileSchema,
-  PricingRuleSchema,
-  RecyclerProfileSchema,
-  ServiceZoneSchema,
-  UserSchema,
-  WalletSchema,
-  WasteMaterialSchema,
-} from '../database/schemas';
+  CollectorProfile,
+  Coupon,
+  CustomerProfile,
+  PricingRule,
+  RecyclerProfile,
+  ServiceZone,
+  User,
+  Wallet,
+  WasteMaterial,
+} from '../database/entities';
 
 const MATERIALS = [
   // OTHER (Waste & Garbage + Bulky)
@@ -229,89 +230,123 @@ const MATERIALS = [
 ];
 
 async function runSeed() {
-  await mongoose.connect(env.mongodbUri);
-  console.log('Connected to MongoDB for WRAPSCRAP seeding...');
+  const dataSource = new DataSource({
+    type: 'postgres',
+    url: env.databaseUrl,
+    entities: [
+      User,
+      CustomerProfile,
+      CollectorProfile,
+      RecyclerProfile,
+      Wallet,
+      ServiceZone,
+      WasteMaterial,
+      PricingRule,
+      Coupon,
+    ],
+    synchronize: true,
+    ssl: false,
+  });
+  await dataSource.initialize();
+  console.log('Connected to PostgreSQL for WRAPSCRAP seeding...');
 
-  const User = mongoose.model('UserDoc', UserSchema);
-  const CustomerProfile = mongoose.model('CustomerProfileDoc', CustomerProfileSchema);
-  const CollectorProfile = mongoose.model('CollectorProfileDoc', CollectorProfileSchema);
-  const RecyclerProfile = mongoose.model('RecyclerProfileDoc', RecyclerProfileSchema);
-  const Wallet = mongoose.model('WalletDoc', WalletSchema);
-  const ServiceZone = mongoose.model('ServiceZoneDoc', ServiceZoneSchema);
-  const WasteMaterial = mongoose.model('WasteMaterialDoc', WasteMaterialSchema);
-  const PricingRule = mongoose.model('PricingRuleDoc', PricingRuleSchema);
-  const Coupon = mongoose.model('CouponDoc', CouponSchema);
+  const users = dataSource.getRepository(User);
+  const customerProfiles = dataSource.getRepository(CustomerProfile);
+  const collectorProfiles = dataSource.getRepository(CollectorProfile);
+  const recyclerProfiles = dataSource.getRepository(RecyclerProfile);
+  const wallets = dataSource.getRepository(Wallet);
+  const serviceZones = dataSource.getRepository(ServiceZone);
+  const wasteMaterials = dataSource.getRepository(WasteMaterial);
+  const pricingRules = dataSource.getRepository(PricingRule);
+  const coupons = dataSource.getRepository(Coupon);
 
   for (const z of DEFAULT_SERVICE_ZONES) {
-    await ServiceZone.findOneAndUpdate(
-      { code: z.code },
-      { code: z.code, name: z.name, state: z.state, pincodes: [...z.pincodes], active: z.active },
-      { upsert: true },
+    const existing = await serviceZones.findOne({ where: { code: z.code } });
+    await serviceZones.save(
+      serviceZones.create({
+        ...(existing ?? {}),
+        code: z.code,
+        name: z.name,
+        state: z.state,
+        pincodes: [...z.pincodes],
+        active: z.active,
+      }),
     );
   }
 
   for (const m of MATERIALS) {
-    const mat = await WasteMaterial.findOneAndUpdate({ slug: m.slug }, m, {
-      upsert: true,
-      new: true,
+    const existing = await wasteMaterials.findOne({ where: { slug: m.slug } });
+    const mat = await wasteMaterials.save(
+      wasteMaterials.create({
+        ...(existing ?? {}),
+        ...m,
+      }),
+    );
+    const existingRule = await pricingRules.findOne({
+      where: { materialId: mat.id, cityCode: 'MYSURU' },
     });
-    await PricingRule.findOneAndUpdate(
-      { materialId: mat._id, cityCode: 'MYSURU' },
-      {
-        materialId: mat._id,
+    await pricingRules.save(
+      pricingRules.create({
+        ...(existingRule ?? {}),
+        materialId: mat.id,
         cityCode: 'MYSURU',
         ratePerUnitInr: m.ratePerUnitInr,
         disposalFeePerUnitInr: m.disposalFeePerUnitInr,
         isActive: true,
-      },
-      { upsert: true },
+      }),
     );
   }
 
-  await Coupon.findOneAndUpdate(
-    { code: 'INSTANT20' },
-    {
-      code: 'INSTANT20',
-      description: '₹20 off your instant pickup fee (₹29 → ₹9).',
-      discountType: 'FLAT',
-      discountValue: 20,
-      maxDiscountInr: 20,
-      minFeeInr: 29,
-      active: true,
-    },
-    { upsert: true },
-  );
-  await Coupon.findOneAndUpdate(
-    { code: 'RECYCLE25' },
-    {
-      code: 'RECYCLE25',
-      description: '25% off paid pickup fees on eligible pickups (up to ₹15).',
-      discountType: 'PERCENT',
-      discountValue: 25,
-      maxDiscountInr: 15,
-      minFeeInr: 29,
-      active: true,
-    },
-    { upsert: true },
-  );
+  const upsertCoupon = async (data: Partial<Coupon> & { code: string }) => {
+    const existing = await coupons.findOne({ where: { code: data.code } });
+    await coupons.save(coupons.create({ ...(existing ?? {}), ...data }));
+  };
+  await upsertCoupon({
+    code: 'INSTANT20',
+    description: '₹20 off your instant pickup fee (₹29 → ₹9).',
+    discountType: 'FLAT',
+    discountValue: 20,
+    maxDiscountInr: 20,
+    minFeeInr: 29,
+    active: true,
+  });
+  await upsertCoupon({
+    code: 'RECYCLE25',
+    description: '25% off paid pickup fees on eligible pickups (up to ₹15).',
+    discountType: 'PERCENT',
+    discountValue: 25,
+    maxDiscountInr: 15,
+    minFeeInr: 29,
+    active: true,
+  });
 
   const passwordHash = await bcrypt.hash('Wrapscrap@2026', 10);
 
-  await User.findOneAndUpdate(
-    { phone: '+919900000001' },
-    { phone: '+919900000001', email: 'ops@wrapscrap.in', name: 'Ops Admin', role: 'ADMIN', passwordHash },
-    { upsert: true },
-  );
+  const upsertUser = async (data: Partial<User> & { phone: string }) => {
+    const existing = await users.findOne({ where: { phone: data.phone } });
+    return users.save(users.create({ ...(existing ?? {}), ...data }));
+  };
 
-  const collector = await User.findOneAndUpdate(
-    { phone: '+919845000011' },
-    { phone: '+919845000011', name: 'Raghavendra K', role: 'COLLECTOR', cityCode: 'MYSURU', passwordHash },
-    { upsert: true, new: true },
-  );
-  await CollectorProfile.findOneAndUpdate(
-    { userId: collector._id },
-    {
-      userId: collector._id,
+  await upsertUser({
+    phone: '+919900000001',
+    email: 'ops@wrapscrap.in',
+    name: 'Ops Admin',
+    role: 'ADMIN',
+    passwordHash,
+  });
+
+  const collector = await upsertUser({
+    phone: '+919845000011',
+    name: 'Raghavendra K',
+    role: 'COLLECTOR',
+    cityCode: 'MYSURU',
+    passwordHash,
+  });
+  const existingCollector = await collectorProfiles.findOne({ where: { userId: collector.id } });
+  await collectorProfiles.save(
+    collectorProfiles.create({
+      ...(existingCollector ?? {}),
+      userId: collector.id,
       status: 'APPROVED',
       cityCode: 'MYSURU',
       serviceZone: 'VIJAYANAGAR',
@@ -322,19 +357,21 @@ async function runSeed() {
       isOnline: true,
       currentLat: 12.3173,
       currentLng: 76.6258,
-    },
-    { upsert: true },
+    }),
   );
 
-  const recycler = await User.findOneAndUpdate(
-    { phone: '+919845000033' },
-    { phone: '+919845000033', name: 'Kaveri Green Recyclers', role: 'RECYCLER', cityCode: 'MYSURU', passwordHash },
-    { upsert: true, new: true },
-  );
-  await RecyclerProfile.findOneAndUpdate(
-    { userId: recycler._id },
-    {
-      userId: recycler._id,
+  const recycler = await upsertUser({
+    phone: '+919845000033',
+    name: 'Kaveri Green Recyclers',
+    role: 'RECYCLER',
+    cityCode: 'MYSURU',
+    passwordHash,
+  });
+  const existingRecycler = await recyclerProfiles.findOne({ where: { userId: recycler.id } });
+  await recyclerProfiles.save(
+    recyclerProfiles.create({
+      ...(existingRecycler ?? {}),
+      userId: recycler.id,
       businessName: 'Kaveri Green Recyclers Pvt Ltd',
       contactPerson: 'Suresh Gowda',
       address: 'Hebbal Industrial Area, Mysuru',
@@ -343,20 +380,25 @@ async function runSeed() {
       preferredCategories: ['PAPER', 'PLASTIC', 'METALS'],
       monthlyCapacityKg: 25000,
       status: 'APPROVED',
-    },
-    { upsert: true },
+    }),
   );
 
-  const customer = await User.findOneAndUpdate(
-    { phone: '+919845000022' },
-    { phone: '+919845000022', name: 'Ananya Rao', role: 'CUSTOMER', cityCode: 'MYSURU', passwordHash },
-    { upsert: true, new: true },
+  const customer = await upsertUser({
+    phone: '+919845000022',
+    name: 'Ananya Rao',
+    role: 'CUSTOMER',
+    cityCode: 'MYSURU',
+    passwordHash,
+  });
+  const existingCustomer = await customerProfiles.findOne({ where: { userId: customer.id } });
+  await customerProfiles.save(
+    customerProfiles.create({ ...(existingCustomer ?? {}), userId: customer.id }),
   );
-  await CustomerProfile.findOneAndUpdate({ userId: customer._id }, { userId: customer._id }, { upsert: true });
-  await Wallet.findOneAndUpdate({ userId: customer._id }, { userId: customer._id }, { upsert: true });
+  const existingWallet = await wallets.findOne({ where: { userId: customer.id } });
+  await wallets.save(wallets.create({ ...(existingWallet ?? {}), userId: customer.id }));
 
   console.log('WRAPSCRAP enterprise seed complete.');
-  await mongoose.disconnect();
+  await dataSource.destroy();
 }
 
 runSeed().catch((e) => {

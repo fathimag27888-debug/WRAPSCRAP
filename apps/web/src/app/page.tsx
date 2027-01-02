@@ -114,7 +114,7 @@ const PROMO_BANNERS = [
     id: 'free',
     eyebrow: 'Limited offer',
     title: 'Free Pickup on Eligible Orders.',
-    desc: 'Scheduled pickups carry no pickup fee. Instant pickups get ₹20 off with INSTANT20.',
+    desc: 'Every pickup carries a ₹29 pickup fee. Instant pickups get ₹20 off with INSTANT20.',
     href: '/basket',
     cta: 'Apply coupon',
     visual: 'from-teal-700 via-emerald-700 to-forest',
@@ -309,7 +309,7 @@ export default function HomePage() {
                     </span>
                   ) : (
                     <span>
-                      Not yet in {pincode}. Try Mysuru, Bengaluru or Mangaluru.
+                      Not yet in {pincode}. Try another city or pincode.
                     </span>
                   )
                 ) : (
@@ -585,12 +585,12 @@ export default function HomePage() {
         <div className="card grid grid-cols-1 items-center gap-6 p-6 sm:p-8 lg:grid-cols-[1fr_1.2fr]">
           <div>
             <div className="inline-flex items-center gap-2 rounded-full bg-emeraldBrand/10 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emeraldBrand">
-              <Bot className="h-3.5 w-3.5" /> WRAPSCRAP AI
+              <Bot className="h-3.5 w-3.5" /> WRAPSCRAP AI · Gemini
             </div>
             <h2 className="font-display mt-3 text-2xl font-extrabold text-ink">Not sure what&apos;s recyclable?</h2>
             <p className="mt-2 text-sm leading-relaxed text-charcoal/65">
-              Ask our assistant about materials, rates, recycling guidelines or your latest pickup
-              status. It uses live platform data — it will never invent a booking or a price.
+              Ask our AI concierge, powered by Google Gemini, about materials, rates, recycling
+              guidelines or your latest pickup status. It uses live platform data — it will never invent a booking or a price.
             </p>
           </div>
           <div>

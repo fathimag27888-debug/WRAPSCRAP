@@ -1,9 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
 import { env } from '../../config/env';
 import { decryptJson } from '../../common/secrets';
-import { AuditLogDoc, IntegrationConfigDoc, IntegrationSettingDoc } from '../../database/schemas';
+import { AuditLog, IntegrationConfig as IntegrationConfigEntity, IntegrationSetting } from '../../database/entities';
 
 export interface IntegrationConfig {
   brevoSmtpHost: string;
@@ -29,6 +27,7 @@ export interface IntegrationConfig {
   brevoReplyTo: string;
   defaultCountryCode: string;
   smsTransactionalEnabled: boolean;
+  pickupCashbackPercent: number;
 }
 
 const MASK = '••••••••';
@@ -48,15 +47,22 @@ function maskTail(value: string): string {
   return `${MASK}${value.slice(-4)}`;
 }
 
+/** True only when Razorpay Key ID and Secret look like real keys, not placeholders. */
+export function hasValidRazorpayKeys(keyId?: string, keySecret?: string): boolean {
+  const id = String(keyId || '').trim();
+  const secret = String(keySecret || '').trim();
+  if (!id || !secret) return false;
+  if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(id)) return false;
+  if (/x{4,}/i.test(id) || /x{4,}/i.test(secret)) return false;
+  if (/^your[_-]/i.test(secret)) return false;
+  return secret.length >= 8;
+}
+
 @Injectable()
 export class IntegrationSettingsService {
   private cache: { at: number; config: IntegrationConfig } | null = null;
 
-  constructor(
-    @InjectModel(IntegrationSettingDoc.name) private settingModel: Model<IntegrationSettingDoc>,
-    @InjectModel(AuditLogDoc.name) private auditModel: Model<AuditLogDoc>,
-    @InjectModel(IntegrationConfigDoc.name) private integrationConfigModel: Model<IntegrationConfigDoc>,
-  ) {}
+  constructor() {}
 
   /** Clears the runtime cache after an admin changes any integration configuration. */
   invalidateCache() {
@@ -64,18 +70,19 @@ export class IntegrationSettingsService {
   }
 
   private async stored() {
-    return this.settingModel.findOneAndUpdate(
-      { key: 'default' },
-      { $setOnInsert: { key: 'default' } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    );
+    let s = await IntegrationSetting.findOne({ where: { key: 'default' } });
+    if (!s) {
+      s = IntegrationSetting.create({ key: 'default' });
+      await s.save();
+    }
+    return s;
   }
 
   /** Saved admin values win. Environment values are the fallback. */
   async getConfig(force = false): Promise<IntegrationConfig> {
     if (!force && this.cache && Date.now() - this.cache.at < 15_000) return this.cache.config;
 
-    const saved = (await this.stored()) as IntegrationSettingDoc | null;
+    const saved = (await this.stored()) as IntegrationSetting | null;
     const pick = (value: string | undefined, fallback: string) =>
       value && value.trim() ? value.trim() : fallback;
 
@@ -103,12 +110,13 @@ export class IntegrationSettingsService {
       brevoReplyTo: (saved as any)?.brevoReplyTo || '',
       defaultCountryCode: env.defaultCountryCode || '+91',
       smsTransactionalEnabled: true,
+      pickupCashbackPercent: Number(saved?.pickupCashbackPercent ?? 25) || 25,
     };
 
     // Runtime overlay from the Centralized Integration Center: only integrations that
     // passed a real connection test AND were activated override the values above.
     try {
-      const runtimeDocs = await this.integrationConfigModel.find({ isEnabled: true, isValidated: true });
+      const runtimeDocs = await IntegrationConfigEntity.find({ where: { isEnabled: true, isValidated: true } });
       for (const doc of runtimeDocs as any[]) {
         const creds = decryptJson<Record<string, string>>(doc.encryptedCredentials);
         const pub = (doc.publicConfiguration || {}) as Record<string, any>;
@@ -134,15 +142,17 @@ export class IntegrationSettingsService {
           config.smsTransactionalEnabled = pub.transactionalEnabled !== false;
         }
         if (doc.provider === 'razorpay') {
-          const mode = String(pub.mode || 'test') === 'live' ? 'live' : 'test';
-          const keyId = pub[`${mode}KeyId`];
-          const keySecret = creds[`${mode}KeySecret`];
-          const webhookSecret = creds[`${mode}WebhookSecret`];
-          if (keyId && keySecret) {
+          // Razorpay is configured with test keys only: test key ID + test key secret.
+          const keyId = pub.testKeyId;
+          const keySecret = creds.testKeySecret;
+          if (hasValidRazorpayKeys(keyId, keySecret)) {
             config.razorpayKeyId = String(keyId);
             config.razorpayKeySecret = String(keySecret);
-            if (webhookSecret) config.razorpayWebhookSecret = String(webhookSecret);
           }
+        }
+        if (doc.provider === 'gemini' && creds.apiKey) {
+          config.geminiApiKey = String(creds.apiKey);
+          if (pub.model) config.geminiModel = String(pub.model);
         }
       }
     } catch {
@@ -156,7 +166,7 @@ export class IntegrationSettingsService {
   /** Masked view for the admin portal. Secret values never leave the server. */
   async getPublicSettings() {
     const config = await this.getConfig(true);
-    const saved = (await this.stored()) as IntegrationSettingDoc | null;
+    const saved = (await this.stored()) as IntegrationSetting | null;
     const source: Record<SecretField, 'saved' | 'env' | 'unset'> = {} as any;
     for (const field of SECRET_FIELDS) {
       const savedValue = String((saved as any)?.[field] ?? '').trim();
@@ -185,11 +195,12 @@ export class IntegrationSettingsService {
       billingCompanyName: config.billingCompanyName,
       billingGstin: config.billingGstin,
       billingAddress: config.billingAddress,
+      pickupCashbackPercent: config.pickupCashbackPercent,
       secretSource: source,
       readiness: {
         email: Boolean(config.brevoFromEmail && ((config.brevoSmtpUser && config.brevoSmtpPass) || config.brevoEmailApiKey)),
         sms: Boolean(config.brevoSmsApiKey && config.smsSender),
-        razorpay: Boolean(config.razorpayKeyId && config.razorpayKeySecret),
+        razorpay: hasValidRazorpayKeys(config.razorpayKeyId, config.razorpayKeySecret),
         gemini: Boolean(config.geminiApiKey),
       },
       updatedAt: (saved as any)?.updatedAt,
@@ -203,7 +214,7 @@ export class IntegrationSettingsService {
       return String(value).trim();
     };
 
-    const saved = (await this.stored()) as IntegrationSettingDoc;
+    const saved = (await this.stored()) as IntegrationSetting;
     const update: Record<string, unknown> = {
       brevoSmtpHost: text('brevoSmtpHost', saved.brevoSmtpHost ?? ''),
       brevoSmtpUser: text('brevoSmtpUser', saved.brevoSmtpUser ?? ''),
@@ -211,12 +222,12 @@ export class IntegrationSettingsService {
       brevoFromName: text('brevoFromName', saved.brevoFromName ?? 'WRAPSCRAP'),
       smsSender: text('smsSender', saved.smsSender ?? 'WRAPSC'),
       razorpayKeyId: text('razorpayKeyId', saved.razorpayKeyId ?? ''),
-      geminiModel: text('geminiModel', saved.geminiModel ?? 'gemini-3.8-flash'),
+      geminiModel: text('geminiModel', saved.geminiModel ?? 'gemini-2.5-flash'),
       invoicePrefix: text('invoicePrefix', saved.invoicePrefix ?? 'INV') || 'INV',
       billingCompanyName: text('billingCompanyName', saved.billingCompanyName ?? ''),
       billingGstin: text('billingGstin', saved.billingGstin ?? ''),
       billingAddress: text('billingAddress', saved.billingAddress ?? ''),
-      updatedBy: new Types.ObjectId(adminId),
+      updatedBy: adminId,
     };
 
     if (patch.brevoSmtpPort !== undefined) {
@@ -229,6 +240,14 @@ export class IntegrationSettingsService {
 
     for (const key of ['autoEmailInvoice', 'autoSmsReceipt'] as const) {
       if (patch[key] !== undefined) update[key] = Boolean(patch[key]);
+    }
+
+    if (patch.pickupCashbackPercent !== undefined) {
+      const percent = Number(patch.pickupCashbackPercent);
+      if (!Number.isFinite(percent) || percent < 2 || percent > 30) {
+        throw new BadRequestException('Pickup cashback must be between 2 and 30 percent');
+      }
+      update.pickupCashbackPercent = percent;
     }
 
     // Secret fields: keep the stored value unless a new value is typed.
@@ -244,23 +263,21 @@ export class IntegrationSettingsService {
       }
     }
 
-    const updated = await this.settingModel.findOneAndUpdate({ key: 'default' }, update, {
-      new: true,
-      upsert: true,
-      setDefaultsOnInsert: true,
-    });
+    const saved2 = await this.stored();
+    Object.assign(saved2, update);
+    const updated = await saved2.save();
 
     this.cache = null;
 
     const changedKeys = Object.keys(update).filter((key) => key !== 'updatedBy');
-    await this.auditModel.create({
+    await AuditLog.save(AuditLog.create({
       actorId: adminId,
       actorRole: 'ADMIN',
       action: 'UPDATE_INTEGRATIONS',
       targetType: 'IntegrationSetting',
-      targetId: String(updated?._id ?? 'default'),
+      targetId: String((updated as any)?.id ?? 'default'),
       metadata: { fields: changedKeys },
-    });
+    }));
 
     return this.getPublicSettings();
   }

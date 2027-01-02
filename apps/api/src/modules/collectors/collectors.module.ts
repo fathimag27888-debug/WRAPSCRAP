@@ -1,11 +1,9 @@
 import { Body, Controller, Get, Module, Post, Req, UseGuards, UsePipes } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Model, Types } from 'mongoose';
 import { collectorOnboardSchema } from '@wrapscrap/validation';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
 import { ZodValidationPipe } from '../../common/zod.pipe';
-import { CollectorProfileDoc, UserDoc } from '../../database/schemas';
+import { CollectorProfile, User } from '../../database/entities';
 
 @ApiTags('collectors')
 @ApiBearerAuth()
@@ -13,26 +11,23 @@ import { CollectorProfileDoc, UserDoc } from '../../database/schemas';
 @Roles('COLLECTOR', 'ADMIN')
 @Controller('api/v1/collectors')
 export class CollectorsController {
-  constructor(
-    @InjectModel(CollectorProfileDoc.name) private profileModel: Model<CollectorProfileDoc>,
-    @InjectModel(UserDoc.name) private userModel: Model<UserDoc>,
-  ) {}
-
   @Post('onboard')
   @UsePipes(new ZodValidationPipe(collectorOnboardSchema))
   async onboard(@Body() body: any, @Req() req: any) {
-    await this.userModel.findByIdAndUpdate(req.user.sub, { name: body.name, cityCode: body.cityCode });
-    const profile = await this.profileModel.findOneAndUpdate(
-      { userId: new Types.ObjectId(req.user.sub) },
-      { ...body, userId: new Types.ObjectId(req.user.sub), status: 'PENDING' },
-      { upsert: true, new: true },
-    );
+    await User.update({ id: req.user.sub }, { name: body.name, cityCode: body.cityCode });
+    let profile = await CollectorProfile.findOne({ where: { userId: req.user.sub } });
+    if (!profile) {
+      profile = CollectorProfile.create({ ...body, userId: req.user.sub, status: 'PENDING' });
+    } else {
+      Object.assign(profile, { ...body, status: 'PENDING' });
+    }
+    await profile!.save();
     return { profile };
   }
 
   @Get('me')
   async me(@Req() req: any) {
-    const profile = await this.profileModel.findOne({ userId: new Types.ObjectId(req.user.sub) });
+    const profile = await CollectorProfile.findOne({ where: { userId: req.user.sub } });
     return { profile };
   }
 
@@ -41,21 +36,16 @@ export class CollectorsController {
     @Body() body: { lat: number; lng: number; isOnline?: boolean },
     @Req() req: any,
   ) {
-    const profile = await this.profileModel.findOneAndUpdate(
-      { userId: new Types.ObjectId(req.user.sub) },
-      {
-        currentLat: body.lat,
-        currentLng: body.lng,
-        lastLocationAt: new Date(),
-        ...(body.isOnline !== undefined ? { isOnline: body.isOnline } : {}),
-      },
-      { new: true },
-    );
+    const profile = await CollectorProfile.findOne({ where: { userId: req.user.sub } });
+    if (!profile) return { profile: null };
+    profile.currentLat = body.lat;
+    profile.currentLng = body.lng;
+    profile.lastLocationAt = new Date();
+    if (body.isOnline !== undefined) profile.isOnline = body.isOnline;
+    await profile!.save();
     return { profile };
   }
 }
-
 @Module({
   controllers: [CollectorsController],
-})
-export class CollectorsModule {}
+})export class CollectorsModule {}

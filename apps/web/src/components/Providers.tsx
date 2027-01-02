@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AuthUserDTO } from '@wrapscrap/shared-types';
 import { apiFetch, clearTokens, getRefreshToken, getToken, setTokens } from '../lib/api';
 import type { WasteMaterialDTO } from '@wrapscrap/shared-types';
+import { CITY_OPTIONS } from '../lib/catalog';
+import { AiConcierge } from './AiConcierge';
 
 interface AuthCtx {
   user: AuthUserDTO | null;
@@ -27,6 +29,8 @@ export interface BasketItem {
   qty: number;
   condition?: string;
   note?: string;
+  /** Set when the customer adds a custom item name that is not in the catalog. */
+  customName?: string;
 }
 
 export interface BasketAddInput {
@@ -41,6 +45,9 @@ export interface BasketAddInput {
   co2FactorKg: number;
   minQty?: number;
   qty?: number;
+  customName?: string;
+  condition?: string;
+  note?: string;
 }
 
 interface BasketCtx {
@@ -69,12 +76,6 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15
 const BASKET_KEY = 'wrapscrap_basket_v1';
 const LOCATION_KEY = 'wrapscrap_location_v1';
 
-const CITY_NAMES: Record<string, string> = {
-  MYSURU: 'Mysuru',
-  BENGALURU: 'Bengaluru',
-  MANGALURU: 'Mangaluru',
-};
-
 export function Providers({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUserDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,6 +85,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [cityCode, setCityCode] = useState('MYSURU');
   const [pincode, setPincode] = useState('570017');
+  const [apiOffline, setApiOffline] = useState(false);
+  const [apiRecovering, setApiRecovering] = useState(false);
 
   async function refreshUser() {
     if (!getToken()) {
@@ -101,6 +104,76 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setLoading(false);
     }
   }
+
+  // Small error monitor: catches UI errors and watches API health. When the API
+  // comes back, it refreshes queries automatically so the user does not reload.
+  useEffect(() => {
+    let cancelled = false;
+    let wasOffline = false;
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+    function onOffline() {
+      wasOffline = true;
+      setApiOffline(true);
+    }
+
+    async function checkApi() {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const res = await fetch(`${apiBase}/health`, { signal: controller.signal });
+        clearTimeout(timer);
+        if (cancelled) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          database?: { connected?: boolean };
+        };
+        if (!res.ok) {
+          onOffline();
+          return;
+        }
+        // If the API is up but the database is down, ask the API monitor to fix it now.
+        if (data?.database?.connected === false) {
+          setApiRecovering(true);
+          fetch(`${apiBase}/health/errors/recover`).catch(() => undefined);
+        } else {
+          setApiRecovering(false);
+        }
+        if (wasOffline) {
+          wasOffline = false;
+          setApiOffline(false);
+          queryClient.invalidateQueries();
+        } else {
+          setApiOffline(false);
+        }
+      } catch {
+        clearTimeout(timer);
+        if (!cancelled) {
+          wasOffline = true;
+          setApiOffline(true);
+        }
+      }
+    }
+
+    function onError(event: ErrorEvent) {
+      console.warn('[WRAPSCRAP monitor] UI error:', event.message);
+    }
+    function onRejection(event: PromiseRejectionEvent) {
+      console.warn('[WRAPSCRAP monitor] Unhandled request error:', event.reason);
+    }
+
+    window.addEventListener('wrapscrap-api-offline', onOffline);
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    void checkApi();
+    const poll = setInterval(() => void checkApi(), 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      window.removeEventListener('wrapscrap-api-offline', onOffline);
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, []);
 
   useEffect(() => {
     refreshUser();
@@ -187,6 +260,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
           disposalFeePerUnitInr: material.disposalFeePerUnitInr,
           co2FactorKg: material.co2FactorKg,
           qty: addQty,
+          ...(material.customName ? { customName: material.customName } : {}),
+          ...(material.condition ? { condition: material.condition } : {}),
+          ...(material.note ? { note: material.note } : {}),
         },
       ];
     });
@@ -230,7 +306,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     () => ({
       cityCode,
       pincode,
-      cityName: CITY_NAMES[cityCode] || cityCode,
+      cityName: CITY_OPTIONS.find((c) => c.code === cityCode)?.name || cityCode,
       setLocation: (next) => {
         if (next.cityCode) setCityCode(next.cityCode);
         if (next.pincode) setPincode(next.pincode);
@@ -240,13 +316,23 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={{ user, loading, refreshUser, setSession, logout }}>
-        <LocationContext.Provider value={locationValue}>
-          <BasketContext.Provider value={basketValue}>{children}</BasketContext.Provider>
-        </LocationContext.Provider>
-      </AuthContext.Provider>
-    </QueryClientProvider>
+          <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ user, loading, refreshUser, setSession, logout }}>
+          <LocationContext.Provider value={locationValue}>
+            <BasketContext.Provider value={basketValue}>
+              {children}
+              <AiConcierge />
+              {(apiOffline || apiRecovering) && (
+                <div className="fixed bottom-4 left-1/2 z-[100] -translate-x-1/2 rounded-2xl bg-amber-900 px-4 py-2.5 text-center text-xs font-bold text-white shadow-lift">
+                  {apiOffline
+                    ? 'WRAPSCRAP API is not reachable. The monitor is retrying automatically…'
+                    : 'Database is reconnecting. The monitor is fixing it automatically…'}
+                </div>
+              )}
+            </BasketContext.Provider>
+          </LocationContext.Provider>
+        </AuthContext.Provider>
+      </QueryClientProvider>
   );
 }
 

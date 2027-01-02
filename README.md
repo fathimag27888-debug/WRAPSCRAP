@@ -27,7 +27,7 @@ batches for recyclers.
 - Swagger API docs
 
 ### Database
-- MongoDB (Mongoose ODM)
+- PostgreSQL with PostGIS extension (primary). Store geometry data using PostGIS `POINT`, `POLYGON`, etc.
 - Redis for caching, rate limiting and dispatch locks. Redis is optional for local development:
   the API falls back to an in-memory store when `REDIS_URL` is empty or Redis is not reachable.
 
@@ -44,7 +44,7 @@ batches for recyclers.
 - Brevo SMTP for invoice and notification email. Brevo email API is the fallback when SMTP login
   is not set.
 - Brevo SMS API for SMS receipts (`SMS_PROVIDER=mock` simulates SMS locally).
-- Google Gemini for the AI support assistant and complaint classification.
+- Google Gemini for the AI concierge (WRAPSCRAP AI assistant) and complaint classification.
 - GST invoices are generated automatically when a payment is captured. Admin and customers can
   also generate and download invoices from their portals.
 
@@ -55,7 +55,7 @@ batches for recyclers.
 ### Deployment
 - Frontend: Vercel
 - Backend: Render
-- Database: MongoDB Atlas
+- Database: PostgreSQL with PostGIS (Render PostgreSQL, Neon, Supabase or any managed PostgreSQL)
 - Redis: Managed Redis (optional for local development)
 
 ## Quick Start
@@ -63,12 +63,17 @@ batches for recyclers.
 ### Prerequisites
 - Node.js >= 20
 - pnpm >= 9 (install via `npm install -g pnpm`)
-- MongoDB (running on 127.0.0.1:27017)
+- Docker (for PostgreSQL + PostGIS)
 - Redis (optional, running on 127.0.0.1:6379)
 
 ### Installation
 ```bash
 pnpm install
+```
+
+### Start PostgreSQL with PostGIS
+```bash
+docker compose up -d
 ```
 
 ### Environment Setup
@@ -82,27 +87,31 @@ Never commit `.env`. For production, set strong random values for `JWT_ACCESS_SE
 `INTEGRATION_ENCRYPTION_KEY` before you save credentials in the admin portal. Do not change the
 key later, or the saved credentials cannot be decrypted.
 
-**Gemini AI setup (optional):**
-1. Create a key in Google AI Studio.
+**Gemini AI concierge setup (optional):**
+The WRAPSCRAP AI assistant (AI concierge) and complaint classification use Google Gemini.
+1. Create a key in Google AI Studio: https://aistudio.google.com/app/apikey
 2. Set `GEMINI_API_KEY` in `.env`.
-3. Keep `GEMINI_MODEL=gemini-3.8-flash`, or set another model your key can use.
-4. You can also enter the key in **Admin → System Configuration → Integrations → Gemini**.
+3. Keep `GEMINI_MODEL=gemini-2.5-flash`, or set another model your key can use.
+4. You can also enter the key and model in **Admin → System Configuration → Integrations → Google Gemini — AI Concierge**.
    The value saved there overrides `.env`.
 
-Without a Gemini key, the AI assistant returns a clear "not configured" message. The rest of the
+Without a Gemini key, the AI assistant falls back to simple rule-based replies. The rest of the
 app keeps working.
 
-**Razorpay Test Mode setup:**
+**Razorpay Test Mode setup (test keys only):**
 1. Create an account at https://dashboard.razorpay.com/signup
 2. Navigate to Settings -> API Keys -> Generate Test Key
 3. Copy the Test Key ID (starts with `rzp_test_`) and Test Key Secret
-4. Update `.env` with your test credentials:
-   - `RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxx`
-   - `RAZORPAY_KEY_SECRET=your_test_secret`
-   - `NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxx` (optional, for frontend reference)
+4. Configure only these two values in one of these places:
+   - **Admin → System Configuration → Integrations → Razorpay Payment Gateway**: enter
+     **Razorpay Test Key ID** and **Razorpay Test Key Secret**, run the connection test, then activate.
+   - Or set them in `.env`:
+     - `RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxx`
+     - `RAZORPAY_KEY_SECRET=your_test_secret`
 
+Razorpay is used in test mode only. Live keys and extra webhook fields are not needed to configure it.
 If Razorpay keys are not configured, the API runs in mock checkout mode so the booking and payment
-verification flow can still be exercised locally. With keys configured, real Razorpay test orders
+verification flow can still be exercised locally. With test keys configured, Razorpay test orders
 and checkout are used, and signatures are verified server-side.
 
 The API keeps the key secret server-side and returns the public Key ID with each Razorpay order
@@ -117,15 +126,16 @@ for checkout.
 4. If you use the Brevo email API instead of SMTP, enter a Brevo API key. The app uses SMTP
    first, and uses the API key when no SMTP login is saved.
 
-Saved integration values live in MongoDB and override `.env`. Secrets are encrypted and shown
+Saved integration values live in PostgreSQL and override `.env`. Secrets are encrypted and shown
 masked in the portal.
 
 ### Seed Database
 ```bash
 pnpm seed
 ```
-Seeds service zones (Mysuru, Bengaluru, Mangaluru), 17 waste/scrap materials with city pricing,
-default accounts (Admin, Customer, Collector, Recycler), and coupons (`INSTANT20`, `RECYCLE25`).
+Seeds service zones for cities across every Indian state and union territory, 17 waste/scrap
+materials with city pricing, default accounts (Admin, Customer, Collector, Recycler), and coupons
+(`INSTANT20`, `RECYCLE25`).
 
 > Note: `pnpm seed` compiles the API and runs the compiled seed script because the decorator/schema
 > metadata requires TypeScript compilation.
@@ -137,6 +147,27 @@ pnpm dev
 
 Or on Windows, run `run.bat` and choose an option from the startup menu (both services, backend
 only, or frontend only).
+
+### Database connection monitor and recovery
+
+The API watches the PostgreSQL connection. It runs `SELECT 1` every 15 seconds by default
+(`DB_MONITOR_INTERVAL_MS` changes the interval). When the connection is lost, it tries to fix it:
+it destroys and re-initialises the TypeORM `DataSource`, and for a local database URL it runs
+`docker compose up -d postgres` to start the container again. The API also probes the database
+before it starts and uses TypeORM retries at boot.
+
+Health endpoints:
+- `GET /health` — overall API health with database and monitor summary
+- `GET /health/database` — database monitor state, recovery attempts and last error
+- `GET /health/database/recover` — run a manual check and recovery now
+- `GET /health/errors` — error monitor state and recent API/process errors
+- `GET /health/errors/recover` — run the automatic recovery now
+- `POST /health/errors/clear` — clear the recent error list
+
+The error monitor catches every API error (even small 4xx errors), process warnings and
+unhandled errors. It logs them, stores the recent list, and runs database recovery at once
+when the error looks like a connection or server problem. The web app also retries failed
+API calls automatically and shows a small status banner while the API reconnects.
 
 ### Running Frontend and Backend Separately
 
@@ -179,8 +210,8 @@ pnpm build         # Production build for API and web
 | Route | Purpose |
 |-------|---------|
 | `/` | Quick-commerce homepage: hero, promo banners, quick actions, 15 categories, popular materials, how it works, real impact stats, AI assistant |
-| `/categories` | Material marketplace with search, collection/condition filters and sorting |
-| `/categories/[slug]` | Category detail: accepted/rejected items, quality requirements, indicative pricing, pickup services |
+| `/categories` | Material marketplace with search, collection/condition filters and sorting, plus a city picker with cities across India |
+| `/categories/[slug]` | Category detail: item type examples (for example glass window, glass vessel, glass vase), add custom item when not listed, accepted/rejected items, quality requirements, indicative pricing, pickup services |
 | `/materials/[slug]` | Material detail with indicative rate, minimums, related materials and add-to-basket |
 | `/basket` | "Your Pickup Basket": quantities, condition/notes, photos, coupons, scrap value vs. charges breakdown |
 | `/checkout` | 7-step pickup checkout with saved addresses, current location, time slots, collection type, photos, valuation review and Razorpay payment |
@@ -205,13 +236,13 @@ pnpm build         # Production build for API and web
 | `GET /api/v1/marketplace/offers` | Recycler's submitted purchase offers |
 | `PATCH /api/v1/auth/me` | Update customer profile (name, email, city) |
 | `PATCH /api/v1/pricing/materials/:id` | Admin material pricing update (rate and disposal fee per city) |
-| `POST /api/v1/support/assistant` | Ask the Gemini AI support assistant |
+| `POST /api/v1/support/assistant` | Ask the Gemini AI concierge / support assistant |
 | `POST /api/v1/support/ai-classify` | Classify a support complaint with Gemini |
 | `POST /api/v1/support/complaints` | Create a support complaint |
 
 ### Financial flow
 - **Estimated scrap purchase value** — what the customer may earn (indicative until digital weighing).
-- **Collection charges** — disposal fees + pickup fee (₹29 for instant pickup, ₹0 for scheduled/recurring); coupons apply to paid pickup fees.
+- **Collection charges** — disposal fees + a ₹29 pickup fee for every pickup type; coupons apply to paid pickup fees.
 - **Final verified value** — calculated server-side from collector-recorded weights.
 - **Settlement** — approved scrap payout is credited to the customer's WRAPSCRAP wallet; payouts/withdrawals are tracked separately.
 - **Invoices** — a GST invoice is created for each captured payment. The invoice shows the
@@ -229,11 +260,11 @@ the `.env` file and take effect at once:
 | Brevo SMTP | Host, port, login, SMTP key, sender email and name |
 | Brevo Email API | API key and verified sender (fallback when SMTP is not set) |
 | Brevo SMS | SMS API key and sender ID |
-| Razorpay | Key ID, key secret, webhook secret |
-| Gemini | API key and model |
+| Razorpay | Razorpay Test Key ID and Razorpay Test Key Secret (test mode only) |
+| Google Gemini — AI Concierge | API key and model (default `gemini-2.5-flash`) |
 | Billing automation | Invoice email and SMS switches, invoice prefix, company name, GSTIN, address |
 
-Secrets are stored in MongoDB and stay masked in the portal. Each section has a test button.
+Secrets are stored in PostgreSQL and stay masked in the portal. Each section has a test button.
 Activation needs a passing test first. See [`docs/INTEGRATION_CENTER.md`](docs/INTEGRATION_CENTER.md)
 for setup steps for each provider.
 

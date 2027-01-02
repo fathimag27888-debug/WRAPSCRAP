@@ -87,7 +87,7 @@ export function Navbar() {
         setSvcMsg(`Serviceable in ${res.zone.name}, ${res.zone.state}`);
         setTimeout(() => setLocOpen(false), 700);
       } else {
-        setSvcMsg('Not serviceable yet — try Mysuru, Bengaluru or Mangaluru pincodes.');
+        setSvcMsg('This pincode is not serviceable yet. Try another city or pincode.');
       }
     } catch {
       setSvcMsg('Could not check serviceability. Try again.');
@@ -145,7 +145,7 @@ export function Navbar() {
               <div className="text-xs font-extrabold uppercase tracking-wider text-charcoal/50">
                 Choose your city
               </div>
-              <div className="mt-2 space-y-1.5">
+              <div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto pr-1">
                 {CITY_OPTIONS.map((c) => (
                   <button
                     key={c.code}

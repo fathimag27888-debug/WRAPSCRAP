@@ -136,6 +136,7 @@ export default function AdminDashboardPage() {
   const [integrationToggles, setIntegrationToggles] = useState({ autoEmailInvoice: true, autoSmsReceipt: true });
   const [integrationBusy, setIntegrationBusy] = useState<string | null>(null);
   const [testTarget, setTestTarget] = useState({ email: '', sms: '' });
+  const [cashbackPercent, setCashbackPercent] = useState('25');
 
   const isAdmin = Boolean(user && user.role === 'ADMIN');
 
@@ -148,7 +149,7 @@ export default function AdminDashboardPage() {
   const bookingsQ = useQuery({
     queryKey: ['admin-bookings'],
     queryFn: () => apiFetch<{ bookings: any[] }>('/api/v1/bookings'),
-    enabled: isAdmin && (tab === 'overview' || tab === 'pickups'),
+    enabled: isAdmin && (tab === 'overview' || tab === 'pickups' || tab === 'collectors'),
   });
 
   const usersQ = useQuery({
@@ -167,6 +168,30 @@ export default function AdminDashboardPage() {
     queryKey: ['admin-recyclers'],
     queryFn: () => apiFetch<{ recyclers: any[] }>('/api/v1/admin/recyclers'),
     enabled: isAdmin && tab === 'recyclers',
+  });
+
+  const inventoryQ = useQuery({
+    queryKey: ['admin-inventory'],
+    queryFn: () => apiFetch<{ batches: any[] }>('/api/v1/inventory'),
+    enabled: isAdmin && tab === 'recyclers',
+  });
+
+  const offersQ = useQuery({
+    queryKey: ['admin-marketplace-offers'],
+    queryFn: () => apiFetch<{ offers: any[] }>('/api/v1/marketplace/offers'),
+    enabled: isAdmin && tab === 'recyclers',
+  });
+
+  const purchaseOrdersQ = useQuery({
+    queryKey: ['admin-purchase-orders'],
+    queryFn: () => apiFetch<{ orders: any[] }>('/api/v1/marketplace/purchase-orders'),
+    enabled: isAdmin && tab === 'recyclers',
+  });
+
+  const cashbackSettingsQ = useQuery({
+    queryKey: ['admin-legacy-settings'],
+    queryFn: () => apiFetch<{ pickupCashbackPercent?: number }>('/api/v1/admin/integrations/legacy'),
+    enabled: isAdmin && tab === 'pickups',
   });
 
   const financeQ = useQuery({
@@ -205,6 +230,11 @@ export default function AdminDashboardPage() {
     queryFn: () => apiFetch<{ invoices: any[] }>('/api/v1/admin/invoices'),
     enabled: isAdmin && (tab === 'integrations' || tab === 'finance'),
   });
+
+  useEffect(() => {
+    const d = cashbackSettingsQ.data;
+    if (d?.pickupCashbackPercent != null) setCashbackPercent(String(d.pickupCashbackPercent));
+  }, [cashbackSettingsQ.data]);
 
   useEffect(() => {
     const d = integrationsQ.data;
@@ -259,6 +289,21 @@ export default function AdminDashboardPage() {
     } catch (e) {
       setFloatMsg(e instanceof Error ? e.message : 'Action failed');
     }
+  }
+
+  async function saveCashback() {
+    const value = Number(cashbackPercent);
+    if (!Number.isFinite(value) || value < 2 || value > 30) {
+      setFloatMsg('Pickup cashback must be between 2 and 30 percent.');
+      return;
+    }
+    await act(
+      '/api/v1/admin/integrations',
+      'PATCH',
+      { pickupCashbackPercent: value },
+      `Pickup cashback set to ${value}%.`,
+      ['admin-legacy-settings', 'admin-bookings'],
+    );
   }
 
   async function savePricing(m: WasteMaterialDTO) {
@@ -651,6 +696,31 @@ export default function AdminDashboardPage() {
       {/* PICKUPS */}
       {tab === 'pickups' && (
         <div className="mt-6 space-y-4">
+          <div className="card flex flex-wrap items-end justify-between gap-3 p-4">
+            <div>
+              <h2 className="font-display text-base font-extrabold text-ink">Pickup cashback</h2>
+              <p className="mt-0.5 text-xs text-charcoal/55">
+                Cashback added to the customer wallet after pickup completion. Allowed range: 2–30%.
+              </p>
+            </div>
+            <div className="flex items-end gap-2">
+              <label className="block">
+                <span className="text-[11px] font-bold text-charcoal/70">Cashback %</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={30}
+                  step={1}
+                  value={cashbackPercent}
+                  onChange={(e) => setCashbackPercent(e.target.value)}
+                  className="input mt-1 !w-28 !py-2 text-sm"
+                />
+              </label>
+              <button type="button" onClick={saveCashback} className="btn-primary !py-2.5 !text-xs">
+                Save cashback
+              </button>
+            </div>
+          </div>
           <div className="card flex flex-wrap items-center gap-3 p-4">
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
@@ -710,6 +780,7 @@ export default function AdminDashboardPage() {
                     <th className="px-4 py-3">Est. Value</th>
                     <th className="px-4 py-3">Fee</th>
                     <th className="px-4 py-3">CO₂</th>
+                    <th className="px-4 py-3">Collector actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-emerald-950/[0.05]">
@@ -730,11 +801,38 @@ export default function AdminDashboardPage() {
                       <td className="px-4 py-3 font-bold text-emeraldBrand">{formatINR(b.actualValueInr ?? b.estimatedValueInr ?? 0)}</td>
                       <td className="px-4 py-3">{formatINR(b.collectionFeeInr ?? 0)}</td>
                       <td className="px-4 py-3">{b.co2SavedKg ?? 0} kg</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          {['SEARCHING_COLLECTOR', 'ASSIGNED'].includes(b.status) && (
+                            <button
+                              type="button"
+                              onClick={() => act(`/api/v1/bookings/${b._id}/accept`, 'POST', undefined, 'Job accepted.', ['admin-bookings'])}
+                              className="rounded-lg border border-emerald-200 px-2 py-1 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Accept
+                            </button>
+                          )}
+                          {!['COMPLETED', 'CANCELLED', 'FAILED'].includes(b.status) && (
+                            <button
+                              type="button"
+                              onClick={() => act(`/api/v1/bookings/${b._id}/admin-complete`, 'POST', undefined, 'Pickup completed, payout and cashback credited.', ['admin-bookings', 'admin-overview'])}
+                              className="rounded-lg border border-emerald-200 px-2 py-1 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Complete pickup
+                            </button>
+                          )}
+                          {b.status === 'COMPLETED' && (
+                            <span className="text-[10px] font-bold text-charcoal/50">
+                              Cashback {formatINR(b.cashbackInr ?? 0)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                   {!bookingsQ.isLoading && bookingsPage.items.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-charcoal/50">No pickup orders match.</td>
+                      <td colSpan={8} className="px-4 py-10 text-center text-charcoal/50">No pickup orders match.</td>
                     </tr>
                   )}
                 </tbody>
@@ -842,6 +940,65 @@ export default function AdminDashboardPage() {
       {/* COLLECTORS */}
       {tab === 'collectors' && (
         <div className="mt-6 space-y-4">
+          <div className="card overflow-hidden">
+            <div className="border-b border-emerald-950/[0.06] px-5 py-4">
+              <h2 className="font-display text-base font-extrabold text-ink">Collector workspace</h2>
+              <p className="mt-0.5 text-xs text-charcoal/55">
+                Accept and complete pickup jobs directly from the admin portal. Completion auto-approves the pickup and credits the customer wallet.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left text-xs">
+                <thead className="bg-softBg uppercase text-charcoal/50">
+                  <tr>
+                    <th className="px-4 py-3">Booking</th>
+                    <th className="px-4 py-3">Address</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Est. Value</th>
+                    <th className="px-4 py-3">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-950/[0.05]">
+                  {bookings
+                    .filter((b) => !['COMPLETED', 'CANCELLED', 'FAILED'].includes(b.status))
+                    .slice(0, 10)
+                    .map((b) => (
+                      <tr key={b._id}>
+                        <td className="px-4 py-3 font-mono font-extrabold text-ink">{b.bookingRef}</td>
+                        <td className="px-4 py-3 text-charcoal/75">{b.addressLine}, {b.pincode}</td>
+                        <td className="px-4 py-3"><StatusBadge status={b.status} /></td>
+                        <td className="px-4 py-3 font-bold text-emeraldBrand">{formatINR(b.estimatedValueInr ?? 0)}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {['SEARCHING_COLLECTOR', 'ASSIGNED'].includes(b.status) && (
+                              <button
+                                type="button"
+                                onClick={() => act(`/api/v1/bookings/${b._id}/accept`, 'POST', undefined, 'Job accepted.', ['admin-bookings'])}
+                                className="rounded-lg border border-emerald-200 px-2 py-1 text-emerald-700 hover:bg-emerald-50"
+                              >
+                                Accept
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => act(`/api/v1/bookings/${b._id}/admin-complete`, 'POST', undefined, 'Pickup completed, payout and cashback credited.', ['admin-bookings', 'admin-overview'])}
+                              className="rounded-lg border border-emerald-200 px-2 py-1 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Complete pickup
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  {!bookingsQ.isLoading && bookings.filter((b) => !['COMPLETED', 'CANCELLED', 'FAILED'].includes(b.status)).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-charcoal/50">No active pickup jobs.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div className="card flex flex-wrap items-center gap-3 p-4">
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />
@@ -932,6 +1089,125 @@ export default function AdminDashboardPage() {
       {/* RECYCLERS */}
       {tab === 'recyclers' && (
         <div className="mt-6 space-y-4">
+          <div className="card overflow-hidden">
+            <div className="border-b border-emerald-950/[0.06] px-5 py-4">
+              <h2 className="font-display text-base font-extrabold text-ink">Recycler marketplace</h2>
+              <p className="mt-0.5 text-xs text-charcoal/55">
+                Browse inventory and place purchase orders directly from the admin portal.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead className="bg-softBg uppercase text-charcoal/50">
+                  <tr>
+                    <th className="px-4 py-3">Batch</th>
+                    <th className="px-4 py-3">Material</th>
+                    <th className="px-4 py-3">Available</th>
+                    <th className="px-4 py-3">Asking price</th>
+                    <th className="px-4 py-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-950/[0.05]">
+                  {(inventoryQ.data?.batches ?? []).map((batch) => (
+                    <tr key={batch._id}>
+                      <td className="px-4 py-3 font-mono font-bold text-ink">{batch.batchNumber}</td>
+                      <td className="px-4 py-3">{batch.materialName} · {batch.grade}</td>
+                      <td className="px-4 py-3">{batch.availableWeightKg} kg</td>
+                      <td className="px-4 py-3">{formatINR(batch.askingPricePerKgInr)}/kg</td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            act(
+                              '/api/v1/marketplace/purchase-orders',
+                              'POST',
+                              { batchId: batch._id, weightKg: batch.availableWeightKg },
+                              `Purchase order created for ${batch.batchNumber}.`,
+                              ['admin-inventory', 'admin-purchase-orders'],
+                            )
+                          }
+                          className="rounded-lg border border-emerald-200 px-2 py-1 text-emerald-700 hover:bg-emerald-50"
+                        >
+                          Buy all
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {!inventoryQ.isLoading && (inventoryQ.data?.batches ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-charcoal/50">No inventory available.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="card overflow-hidden">
+            <div className="border-b border-emerald-950/[0.06] px-5 py-4">
+              <h2 className="font-display text-base font-extrabold text-ink">Purchase orders</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead className="bg-softBg uppercase text-charcoal/50">
+                  <tr>
+                    <th className="px-4 py-3">PO number</th>
+                    <th className="px-4 py-3">Weight</th>
+                    <th className="px-4 py-3">Unit price</th>
+                    <th className="px-4 py-3">Total</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-950/[0.05]">
+                  {(purchaseOrdersQ.data?.orders ?? []).map((po) => (
+                    <tr key={po._id}>
+                      <td className="px-4 py-3 font-mono font-bold text-ink">{po.poNumber}</td>
+                      <td className="px-4 py-3">{po.weightKg} kg</td>
+                      <td className="px-4 py-3">{formatINR(po.unitPriceInr)}</td>
+                      <td className="px-4 py-3 font-bold text-emeraldBrand">{formatINR(po.totalAmountInr)}</td>
+                      <td className="px-4 py-3"><StatusBadge status={po.status} /></td>
+                    </tr>
+                  ))}
+                  {!purchaseOrdersQ.isLoading && (purchaseOrdersQ.data?.orders ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-charcoal/50">No purchase orders yet.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="card overflow-hidden">
+            <div className="border-b border-emerald-950/[0.06] px-5 py-4">
+              <h2 className="font-display text-base font-extrabold text-ink">Purchase offers</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead className="bg-softBg uppercase text-charcoal/50">
+                  <tr>
+                    <th className="px-4 py-3">Requested weight</th>
+                    <th className="px-4 py-3">Offered price</th>
+                    <th className="px-4 py-3">Notes</th>
+                    <th className="px-4 py-3">Created</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-950/[0.05]">
+                  {(offersQ.data?.offers ?? []).map((offer) => (
+                    <tr key={offer._id}>
+                      <td className="px-4 py-3">{offer.requestedWeightKg} kg</td>
+                      <td className="px-4 py-3">{formatINR(offer.offeredPricePerKgInr)}/kg</td>
+                      <td className="px-4 py-3">{offer.notes || '—'}</td>
+                      <td className="px-4 py-3 text-charcoal/50">{new Date(offer.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</td>
+                    </tr>
+                  ))}
+                  {!offersQ.isLoading && (offersQ.data?.offers ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-center text-charcoal/50">No purchase offers yet.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div className="card flex flex-wrap items-center gap-3 p-4">
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/40" />

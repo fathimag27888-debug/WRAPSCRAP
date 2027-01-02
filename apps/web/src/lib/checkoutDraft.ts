@@ -33,7 +33,7 @@ const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
 };
 
 export function defaultDraft(cityCode = 'MYSURU', pincode = '570017'): CheckoutDraft {
-  const center = CITY_CENTERS[cityCode] ?? CITY_CENTERS.MYSURU;
+  const center = CITY_CENTERS[cityCode] ?? { lat: 20.5937, lng: 78.9629 };
   return {
     addressLine: '',
     pincode,

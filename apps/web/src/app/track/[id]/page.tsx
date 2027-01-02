@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import {
@@ -50,6 +50,9 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
 export default function TrackPickupPage() {
   const params = useParams<{ id: string }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const searchParams = useSearchParams();
+  const justPaid = searchParams.get('paid') === '1';
+  const paidWithWallet = searchParams.get('wallet') === '1';
   const { user, loading } = useAuth();
   const queryClient = useQueryClient();
   const [liveLoc, setLiveLoc] = useState<{ lat: number; lng: number; timestamp?: string } | null>(null);
@@ -184,6 +187,26 @@ export default function TrackPickupPage() {
           <RefreshCw className={`h-3.5 w-3.5 ${detailQ.isFetching ? 'animate-spin' : ''}`} /> Refresh
         </button>
       </div>
+
+      {justPaid && (
+        <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emeraldBrand" />
+              <div>
+                <div className="font-display text-base font-extrabold text-ink">Order confirmed</div>
+                <p className="mt-1 text-xs text-charcoal/65">
+                  Payment received {paidWithWallet ? 'from your WRAPSCRAP wallet' : 'through Razorpay'} for pickup{' '}
+                  <strong className="text-ink">{booking.bookingRef}</strong>. Your GST invoice is ready in your account.
+                </p>
+              </div>
+            </div>
+            <Link href="/customer?tab=invoices" className="btn-primary !py-2.5 !text-xs">
+              View invoice
+            </Link>
+          </div>
+        </div>
+      )}
 
       {actionMsg && (
         <div className="rounded-2xl border border-emeraldBrand/15 bg-emeraldBrand/5 px-4 py-3 text-xs font-bold text-emeraldBrand">
@@ -509,8 +532,9 @@ export default function TrackPickupPage() {
               <Package className="h-3.5 w-3.5" /> Payments secured
             </div>
             <p className="mt-1.5 leading-relaxed">
-              Payments are verified server-side with Razorpay signatures. Final scrap payouts are
-              credited to your wallet only after you approve the verified valuation.
+              Payments are verified server-side with Razorpay signatures. After pickup, the
+              valuation is auto-approved and the scrap payout plus pickup cashback are credited to
+              your wallet.
             </p>
           </div>
         </aside>

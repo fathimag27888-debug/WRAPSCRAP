@@ -1,45 +1,32 @@
 import { Body, Controller, Get, Module, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Model } from 'mongoose';
 import { DEFAULT_SERVICE_ZONES } from '@wrapscrap/config';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
 import { validateCoupon } from '../../common/coupons';
 import {
-  AuditLogDoc,
-  BookingDoc,
-  CollectorProfileDoc,
-  CouponDoc,
-  CustomerProfileDoc,
-  PricingRuleDoc,
-  RecyclerProfileDoc,
-  ServiceZoneDoc,
-  WasteMaterialDoc,
-} from '../../database/schemas';
+  AuditLog,
+  Booking,
+  CollectorProfile,
+  Coupon,
+  CustomerProfile,
+  PricingRule,
+  RecyclerProfile,
+  ServiceZone,
+  WasteMaterial,
+} from '../../database/entities';
+import { IsNull, MoreThan } from 'typeorm';
 
 @ApiTags('waste-pricing')
 @Controller('api/v1')
 export class WastePricingController {
-  constructor(
-    @InjectModel(WasteMaterialDoc.name) private materialModel: Model<WasteMaterialDoc>,
-    @InjectModel(PricingRuleDoc.name) private pricingModel: Model<PricingRuleDoc>,
-    @InjectModel(ServiceZoneDoc.name) private zoneModel: Model<ServiceZoneDoc>,
-    @InjectModel(AuditLogDoc.name) private auditModel: Model<AuditLogDoc>,
-    @InjectModel(CouponDoc.name) private couponModel: Model<CouponDoc>,
-    @InjectModel(BookingDoc.name) private bookingModel: Model<BookingDoc>,
-    @InjectModel(CollectorProfileDoc.name) private collectorModel: Model<CollectorProfileDoc>,
-    @InjectModel(RecyclerProfileDoc.name) private recyclerModel: Model<RecyclerProfileDoc>,
-    @InjectModel(CustomerProfileDoc.name) private customerModel: Model<CustomerProfileDoc>,
-  ) {}
-
   @Get('stats/public')
   async publicStats() {
     const [completedBookings, activeHouseholds, verifiedCollectors, verifiedRecyclers] =
       await Promise.all([
-        this.bookingModel.find({ status: 'COMPLETED' }).select('items actualValueInr co2SavedKg'),
-        this.customerModel.countDocuments({ totalPickups: { $gt: 0 } }),
-        this.collectorModel.countDocuments({ status: 'APPROVED' }),
-        this.recyclerModel.countDocuments({ status: 'APPROVED' }),
+        Booking.find({ where: { status: 'COMPLETED' } }),
+        CustomerProfile.count({ where: { totalPickups: MoreThan(0) } }),
+        CollectorProfile.count({ where: { status: 'APPROVED' } }),
+        RecyclerProfile.count({ where: { status: 'APPROVED' } }),
       ]);
 
     const totalWasteKg = completedBookings.reduce(
@@ -76,9 +63,10 @@ export class WastePricingController {
   @Get('coupons')
   async listCoupons() {
     const now = new Date();
-    const coupons = await this.couponModel
-      .find({ active: true, $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] })
-      .sort({ createdAt: 1 });
+    const coupons = await Coupon.find({
+      where: [{ active: true, expiresAt: IsNull() }, { active: true, expiresAt: MoreThan(now) }],
+      order: { createdAt: 'ASC' },
+    });
     return {
       coupons: coupons.map((c: any) => ({
         code: c.code,
@@ -95,21 +83,21 @@ export class WastePricingController {
   @Post('coupons/validate')
   async validate(@Body() body: { code: string; feeInr?: number }) {
     const code = String(body.code || '').trim().toUpperCase();
-    const coupon = await this.couponModel.findOne({ code });
+    const coupon = await Coupon.findOne({ where: { code } });
     return validateCoupon(coupon as any, Number(body.feeInr ?? 0));
   }
 
   @Get('waste/materials')
   async listMaterials(@Query('cityCode') cityCode = 'MYSURU') {
     const code = cityCode.toUpperCase();
-    const materials = await this.materialModel.find({ isActive: true }).sort({ categoryGroup: 1, name: 1 });
-    const rules = await this.pricingModel.find({ cityCode: code, isActive: true });
+    const materials = await WasteMaterial.find({ where: { isActive: true }, order: { categoryGroup: 'ASC', name: 'ASC' } });
+    const rules = await PricingRule.find({ where: { cityCode: code, isActive: true } });
     const ruleMap = new Map(rules.map((r: any) => [String(r.materialId), r]));
 
     return {
       cityCode: code,
       materials: materials.map((m: any) => {
-        const rule = ruleMap.get(String(m._id));
+        const rule = ruleMap.get(String(m.id));
         return {
           id: m.id,
           slug: m.slug,
@@ -131,8 +119,11 @@ export class WastePricingController {
 
   @Get('waste/serviceability')
   async checkServiceability(@Query('pincode') pincode?: string, @Query('cityCode') cityCode?: string) {
-    const zones = await this.zoneModel.find({ active: true });
-    const list = zones.length > 0 ? zones : (DEFAULT_SERVICE_ZONES as any[]).filter((z: any) => z.active);
+    const dbZones = await ServiceZone.find();
+    const byCode = new Map<string, any>();
+    for (const zone of DEFAULT_SERVICE_ZONES) byCode.set(zone.code, zone);
+    for (const zone of dbZones as any[]) byCode.set(zone.code, zone);
+    const list = [...byCode.values()].filter((z: any) => z.active);
     if (pincode) {
       const match = list.find((z: any) => z.pincodes.includes(pincode.trim()));
       return { serviceable: Boolean(match), zone: match ?? null, pincode };
@@ -154,35 +145,37 @@ export class WastePricingController {
     @Req() req: any,
   ) {
     const cityCode = (body.cityCode || 'MYSURU').toUpperCase();
-    const material = await this.materialModel.findById(id);
+    const material = await WasteMaterial.findOneBy({ id });
     if (!material) return { error: 'Material not found' };
 
-    const rule = await this.pricingModel.findOneAndUpdate(
-      { materialId: material._id, cityCode },
-      {
-        materialId: material._id,
+    let rule = await PricingRule.findOne({ where: { materialId: material.id, cityCode } });
+    if (!rule) {
+      rule = PricingRule.create({
+        materialId: material.id,
         cityCode,
         ratePerUnitInr: body.ratePerUnitInr ?? material.ratePerUnitInr,
         disposalFeePerUnitInr: body.disposalFeePerUnitInr ?? material.disposalFeePerUnitInr,
         isActive: true,
-      },
-      { upsert: true, new: true },
-    );
+      });
+    } else {
+      rule.ratePerUnitInr = body.ratePerUnitInr ?? material.ratePerUnitInr;
+      rule.disposalFeePerUnitInr = body.disposalFeePerUnitInr ?? material.disposalFeePerUnitInr;
+      rule.isActive = true;
+    }
+    await rule.save();
 
-    await this.auditModel.create({
+    await AuditLog.save(AuditLog.create({
       actorId: req.user.sub,
       actorRole: req.user.role,
       action: 'UPDATE_PRICING_RULE',
       targetType: 'WasteMaterial',
       targetId: id,
       metadata: { cityCode, ratePerUnitInr: rule.ratePerUnitInr },
-    });
+    }));
 
     return { rule };
   }
 }
-
 @Module({
   controllers: [WastePricingController],
-})
-export class WastePricingModule {}
+})export class WastePricingModule {}

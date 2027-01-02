@@ -1,9 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Module, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Model } from 'mongoose';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
-import { UserDoc } from '../../database/schemas';
+import { User } from '../../database/entities';
 import { BillingService } from './billing.service';
 import { IntegrationSettingsService } from './integration-settings.service';
 import { MessagingService } from './messaging.service';
@@ -18,7 +16,6 @@ export class IntegrationsAdminController {
     private settings: IntegrationSettingsService,
     private messaging: MessagingService,
     private billing: BillingService,
-    @InjectModel(UserDoc.name) private userModel: Model<UserDoc>,
   ) {}
 
   // Legacy settings summary kept for older clients. The full Integration Center
@@ -36,7 +33,7 @@ export class IntegrationsAdminController {
   @Post('integrations/test/email')
   async testEmail(@Body('to') to: string | undefined, @Req() req: any) {
     const config = await this.settings.getConfig(true);
-    const admin = await this.userModel.findById(req.user.sub).select('email phone name');
+    const admin = await User.findOneBy({ id: req.user.sub });
     const target = (to || admin?.email || '').trim();
     if (!target) return { ok: false, message: 'Add an email address to the admin account or type one to test.' };
     try {
@@ -58,7 +55,7 @@ export class IntegrationsAdminController {
   @Post('integrations/test/sms')
   async testSms(@Body('to') to: string | undefined, @Req() req: any) {
     const config = await this.settings.getConfig(true);
-    const admin = await this.userModel.findById(req.user.sub).select('phone email name');
+    const admin = await User.findOneBy({ id: req.user.sub });
     const target = (to || admin?.phone || '').trim();
     if (!target) return { ok: false, message: 'Add a phone number to the admin account or type one to test.' };
     try {

@@ -5,6 +5,7 @@ dotenv.config();
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
+  databaseUrl: process.env.DATABASE_URL || 'postgresql://wrapscrap_user:wrapscrap_pw@localhost:5432/wrapscrap',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/wrapscrap',
   redisUrl: process.env.REDIS_URL || '',
   jwtAccessSecret:
@@ -35,7 +36,7 @@ export const env = {
   brevoSmsApiKey: process.env.BREVO_SMS_API_KEY || '',
   smsSender: process.env.SMS_SENDER || 'WRAPSC',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
   integrationEncryptionKey: process.env.INTEGRATION_ENCRYPTION_KEY || '',
   defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || '+91',
 };

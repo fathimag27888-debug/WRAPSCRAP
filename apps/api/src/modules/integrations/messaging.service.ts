@@ -6,7 +6,26 @@ export interface SendEmailInput {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   attachments?: Array<{ filename: string; content: string; contentType?: string }>;
+}
+
+/** Plain-text version of an HTML email. Mail providers trust emails that include both parts. */
+function htmlToText(html: string): string {
+  return String(html || '')
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>|<\/div>|<\/tr>|<\/h[1-6]>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n\n')
+    .trim();
 }
 
 export interface SendSmsInput {
@@ -56,6 +75,7 @@ export class MessagingService {
         host: config.brevoSmtpHost || 'smtp-relay.brevo.com',
         port: Number(config.brevoSmtpPort) || 587,
         secure: Number(config.brevoSmtpPort) === 465,
+        requireTLS: Number(config.brevoSmtpPort) !== 465,
         auth: { user: config.brevoSmtpUser, pass: config.brevoSmtpPass },
         connectionTimeout: 10_000,
         greetingTimeout: 10_000,
@@ -68,6 +88,7 @@ export class MessagingService {
           replyTo: config.brevoReplyTo || undefined,
           subject: input.subject,
           html: input.html,
+          text: input.text || htmlToText(input.html),
           attachments: input.attachments?.map((a) => ({
             filename: a.filename,
             content: a.content,
@@ -75,6 +96,11 @@ export class MessagingService {
           })),
         });
         return { messageId: info.messageId || '', via: 'smtp' };
+      } catch (err: any) {
+        // Brevo can reject the SMTP relay (for example an unauthorised IP). Fall back to the
+        // Brevo email API when an API key is configured, so invoices still get delivered.
+        if (!config.brevoEmailApiKey) throw err;
+        this.logger.warn(`Brevo SMTP send failed (${err?.message || 'unknown error'}). Retrying with Brevo email API.`);
       } finally {
         transport.close();
       }
@@ -93,6 +119,7 @@ export class MessagingService {
         replyTo: config.brevoReplyTo ? { email: config.brevoReplyTo } : undefined,
         subject: input.subject,
         htmlContent: input.html,
+        textContent: input.text || htmlToText(input.html),
         attachment: input.attachments?.map((a) => ({
           name: a.filename,
           content: Buffer.from(a.content).toString('base64'),
@@ -138,9 +165,9 @@ export class MessagingService {
   /** Checks the Gemini key with one small request. */
   async testGemini(config: IntegrationConfig): Promise<{ reply: string; model: string }> {
     if (!config.geminiApiKey) throw new BadRequestException('Gemini API key is not configured');
-    const model = config.geminiModel || 'gemini-3.8-flash';
+    const model = config.geminiModel || 'gemini-2.5-flash';
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${config.geminiApiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -1,9 +1,8 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
 import { formatINR } from '@wrapscrap/config';
 import { env } from '../../config/env';
-import { BookingDoc, InvoiceDoc, PaymentDoc, UserDoc } from '../../database/schemas';
+import { Booking, Invoice, Payment, User } from '../../database/entities';
+import { MoreThanOrEqual } from 'typeorm';
 import { IntegrationSettingsService } from './integration-settings.service';
 import { MessagingService } from './messaging.service';
 
@@ -122,10 +121,6 @@ export class BillingService {
   private readonly logger = new Logger(BillingService.name);
 
   constructor(
-    @InjectModel(InvoiceDoc.name) private invoiceModel: Model<InvoiceDoc>,
-    @InjectModel(PaymentDoc.name) private paymentModel: Model<PaymentDoc>,
-    @InjectModel(BookingDoc.name) private bookingModel: Model<BookingDoc>,
-    @InjectModel(UserDoc.name) private userModel: Model<UserDoc>,
     private settings: IntegrationSettingsService,
     private messaging: MessagingService,
   ) {}
@@ -133,7 +128,7 @@ export class BillingService {
   private async nextInvoiceNumber(prefix: string): Promise<string> {
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const start = new Date(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}T00:00:00.000Z`);
-    const count = await this.invoiceModel.countDocuments({ createdAt: { $gte: start } });
+    const count = await Invoice.count({ where: { createdAt: MoreThanOrEqual(start) } });
     return `${prefix}-${day}-${String(count + 1).padStart(4, '0')}`;
   }
 
@@ -142,14 +137,14 @@ export class BillingService {
    * sends an SMS receipt. Never throws: a delivery problem must not break checkout.
    */
   async issueInvoiceForPayment(paymentId: string) {
-    const payment = await this.paymentModel.findById(paymentId);
+    const payment = await Payment.findOneBy({ id: paymentId });
     if (!payment) throw new NotFoundException('Payment not found');
 
-    const existing = await this.invoiceModel.findOne({ paymentId: payment._id });
+    const existing = await Invoice.findOne({ where: { paymentId: payment.id } });
     if (existing) return { invoice: existing, created: false };
 
-    const booking = await this.bookingModel.findById(payment.bookingId);
-    const customer = booking ? await this.userModel.findById(booking.customerId) : null;
+    const booking = await Booking.findOneBy({ id: payment.bookingId });
+    const customer = booking ? await User.findOneBy({ id: booking.customerId }) : null;
     const config = await this.settings.getConfig(true);
 
     const items = (booking?.items ?? []) as Array<Record<string, any>>;
@@ -200,15 +195,15 @@ export class BillingService {
       pincode: booking?.pincode ?? '',
     };
 
-    let invoice: InvoiceDoc | null = null;
+    let invoice: Invoice | null = null;
     for (let attempt = 0; attempt < 4 && !invoice; attempt += 1) {
       const invoiceNumber = await this.nextInvoiceNumber(config.invoicePrefix || 'INV');
       try {
-        invoice = await this.invoiceModel.create({
+        const newInvoice = Invoice.create({
           invoiceNumber,
-          paymentId: payment._id,
+          paymentId: payment.id,
           bookingId: payment.bookingId,
-          customerId: booking?.customerId ?? new Types.ObjectId(),
+          customerId: booking?.customerId,
           customerName: viewer.customerName,
           customerEmail: viewer.customerEmail,
           customerPhone: viewer.customerPhone,
@@ -218,9 +213,10 @@ export class BillingService {
           lineItems: lines,
           html: renderInvoiceHtml({ invoiceNumber, issuedOn, ...htmlOwner, ...viewer, lines, subtotalInr: totalInr, taxInr, totalInr }),
         });
+      invoice = await newInvoice.save();
       } catch (err: any) {
-        if (err?.code !== 11000) throw err;
-        const raced = await this.invoiceModel.findOne({ paymentId: payment._id });
+        if (err?.code) throw err;  // duplicate key handled below
+        const raced = await Invoice.findOne({ where: { paymentId: payment.id } });
         if (raced) return { invoice: raced, created: false };
       }
     }
@@ -281,29 +277,17 @@ export class BillingService {
   }
 
   async listInvoices(limit = 50) {
-    return this.invoiceModel
-      .find()
-      .populate('bookingId', 'bookingRef')
-      .sort({ createdAt: -1 })
-      .limit(limit);
+    return Invoice.find({ order: { createdAt: 'DESC' }, take: limit });
   }
 
   /** Lists only the invoices that belong to the signed-in customer. */
   async listInvoicesForCustomer(customerId: string, limit = 50) {
-    return this.invoiceModel
-      .find({ customerId: new Types.ObjectId(customerId) })
-      .populate('bookingId', 'bookingRef')
-      .sort({ createdAt: -1 })
-      .limit(limit);
+    return Invoice.find({ where: { customerId }, order: { createdAt: 'DESC' }, take: limit });
   }
 
   /** Returns one invoice only when it belongs to the signed-in customer. */
   async getInvoiceForCustomer(customerId: string, invoiceId: string) {
-    if (!Types.ObjectId.isValid(invoiceId)) throw new NotFoundException('Invoice not found');
-    const invoice = await this.invoiceModel.findOne({
-      _id: new Types.ObjectId(invoiceId),
-      customerId: new Types.ObjectId(customerId),
-    });
+    const invoice = await Invoice.findOne({ where: { id: invoiceId, customerId } });
     if (!invoice) throw new NotFoundException('Invoice not found');
     return invoice;
   }
@@ -313,28 +297,25 @@ export class BillingService {
    * Returns the existing invoice when one was already created for this booking.
    */
   async generateInvoiceForBooking(bookingId: string, ownerId?: string) {
-    if (!Types.ObjectId.isValid(bookingId)) throw new NotFoundException('Booking not found');
-    const booking = await this.bookingModel.findById(bookingId);
+    const booking = await Booking.findOneBy({ id: bookingId });
     if (!booking) throw new NotFoundException('Booking not found');
     if (ownerId && String(booking.customerId) !== String(ownerId)) {
       throw new NotFoundException('Booking not found');
     }
 
-    const existing = await this.invoiceModel.findOne({ bookingId: booking._id });
+    const existing = await Invoice.findOne({ where: { bookingId: booking.id } });
     if (existing) return { invoice: existing, created: false };
 
-    const payment = await this.paymentModel
-      .findOne({ bookingId: booking._id, status: 'CAPTURED' })
-      .sort({ createdAt: -1 });
+    const payment = await Payment.findOne({ where: { bookingId: booking.id, status: 'CAPTURED' }, order: { createdAt: 'DESC' } });
     if (!payment) {
       throw new BadRequestException('Invoice can be generated only after the pickup payment is captured');
     }
-    return this.issueInvoiceForPayment(String(payment._id));
+    return this.issueInvoiceForPayment(String(payment.id));
   }
 
   /** Sends an invoice email through Brevo (SMTP when configured, otherwise the email API). */
   async sendInvoiceEmail(invoiceId: string, to?: string) {
-    const invoice = await this.invoiceModel.findById(invoiceId);
+    const invoice = await Invoice.findOneBy({ id: invoiceId });
     if (!invoice) throw new NotFoundException('Invoice not found');
     const config = await this.settings.getConfig(true);
     const recipient = (to || invoice.customerEmail || '').trim();
@@ -375,14 +356,14 @@ export class BillingService {
   }
 
   async getInvoiceHtml(invoiceId: string) {
-    const invoice = await this.invoiceModel.findById(invoiceId);
+    const invoice = await Invoice.findOneBy({ id: invoiceId });
     if (!invoice) throw new NotFoundException('Invoice not found');
     return invoice;
   }
 
   /** Re-sends an existing invoice to the customer, or to the email address given by an admin. */
   async resendInvoice(invoiceId: string, to?: string) {
-    const invoice = await this.invoiceModel.findById(invoiceId);
+    const invoice = await Invoice.findOneBy({ id: invoiceId });
     if (!invoice) throw new NotFoundException('Invoice not found');
     const config = await this.settings.getConfig(true);
     const recipient = (to || invoice.customerEmail || '').trim();

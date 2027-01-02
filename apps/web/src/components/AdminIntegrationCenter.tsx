@@ -231,7 +231,6 @@ export function AdminIntegrationCenter() {
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [credentialDraft, setCredentialDraft] = useState<Record<string, string>>({});
   const [sendTo, setSendTo] = useState('');
-  const [confirmLive, setConfirmLive] = useState(false);
   const [modalMsg, setModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showRotate, setShowRotate] = useState(false);
   const [rotateDraft, setRotateDraft] = useState<Record<string, string>>({});
@@ -279,7 +278,6 @@ export function AdminIntegrationCenter() {
     setDraft(nextDraft);
     setCredentialDraft(nextCreds);
     setSendTo('');
-    setConfirmLive(false);
     setModalMsg(null);
     setShowRotate(false);
     setRotateDraft({});
@@ -347,21 +345,15 @@ export function AdminIntegrationCenter() {
     return res;
   }
 
-  async function activateProvider(view: IntegrationView, opts: { modal?: boolean; liveConfirmed?: boolean } = {}) {
+  async function activateProvider(view: IntegrationView, opts: { modal?: boolean } = {}) {
     const key = `activate-${view.provider}`;
     setBusy(key);
     if (opts.modal) setModalMsg(null);
     else setPageMsg(null);
     try {
-      if (view.provider === 'razorpay' && String(view.publicConfiguration?.mode || 'test') === 'live' && !opts.liveConfirmed) {
-        const msg = { ok: false, text: 'Tick the live-mode confirmation box before activating live payments.' };
-        if (opts.modal) setModalMsg(msg);
-        else setPageMsg(msg);
-        return;
-      }
       const res = await apiFetch<IntegrationView>(`/api/v1/admin/integrations/${view.provider}/activate`, {
         method: 'POST',
-        body: JSON.stringify({ confirmLive: opts.liveConfirmed === true }),
+        body: JSON.stringify({}),
       });
       updateSelectedFromResponse(res);
       const msg = { ok: true, text: `${view.name} is active. Runtime configuration updated without a redeploy.` };
@@ -390,7 +382,7 @@ export function AdminIntegrationCenter() {
         else setPageMsg(msg);
         return;
       }
-      await activateProvider(candidate, { modal, liveConfirmed: confirmLive });
+      await activateProvider(candidate, { modal });
       if (modal) {
         setCredentialDraft((prev) => Object.fromEntries(Object.keys(prev).map((k) => [k, ''])));
       }
@@ -983,13 +975,6 @@ export function AdminIntegrationCenter() {
                       {busy === `test-${selected.provider}` ? 'Testing…' : selected.supportsTestSms ? 'Send test SMS' : 'Send test email'}
                     </button>
                   </div>
-                </label>
-              )}
-
-              {selected.provider === 'razorpay' && String(draft.mode) === 'live' && (
-                <label className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs font-semibold text-amber-900">
-                  <input type="checkbox" checked={confirmLive} onChange={(e) => setConfirmLive(e.target.checked)} className="mt-0.5 h-4 w-4" />
-                  I confirm that real customer payments will use these LIVE Razorpay credentials. I am a Super Admin.
                 </label>
               )}
 

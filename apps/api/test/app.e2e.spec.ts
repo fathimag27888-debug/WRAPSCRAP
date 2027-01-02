@@ -1,24 +1,19 @@
 import * as crypto from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PaymentsService } from '../src/modules/payments-wallet/payments-wallet.module';
 
 describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
   let app: INestApplication;
-  let mongod: MongoMemoryServer;
   let moduleRef: any;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
-    mongod = await MongoMemoryServer.create();
-    const uri = mongod.getUri();
 
     moduleRef = await Test.createTestingModule({
-      imports: [MongooseModule.forRoot(uri), AppModule],
+      imports: [AppModule],
     }).compile();
 
     app = moduleRef.createNestApplication();
@@ -27,7 +22,6 @@ describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
 
   afterAll(async () => {
     await app.close();
-    if (mongod) await mongod.stop();
   });
 
   it('executes full Customer -> Collector -> Wallet -> Inventory -> Recycler -> Admin workflow', async () => {
@@ -50,10 +44,9 @@ describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
       .send({ phone: '+919900000001', otp: adminOtp.body.devOtp, role: 'ADMIN' });
     const adminToken = adminLogin.body.accessToken;
 
-    // Seed material directly through the NestJS Mongoose model
-    const { getModelToken } = await import('@nestjs/mongoose');
-    const wasteMaterialModel = moduleRef.get(getModelToken('WasteMaterialDoc'));
-    const mat = await wasteMaterialModel.create({
+    // Seed material directly through TypeORM
+    const { WasteMaterial } = await import('../src/database/entities');
+    const mat = WasteMaterial.create({
       slug: 'copper-test',
       name: 'Copper Wire',
       categoryGroup: 'METALS',
@@ -66,6 +59,7 @@ describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
       description: 'Copper scrap',
       isActive: true,
     });
+    await mat.save();
 
     // 3. Customer registers & logs in
     const custReg = await request(app.getHttpServer()).post('/api/v1/auth/register').send({
@@ -162,8 +156,12 @@ describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
       });
     expect(valRes.status).toBe(201);
     expect(valRes.body.booking.actualValueInr).toBe(2580); // 6 * 430
+    // Pickup is auto-approved on valuation: completed with payout + 25% cashback.
+    expect(valRes.body.booking.status).toBe('COMPLETED');
+    expect(valRes.body.booking.cashbackPercent).toBe(25);
+    expect(valRes.body.booking.cashbackInr).toBe(645);
 
-    // 7. Customer approves valuation -> Wallet credited & InventoryBatch created
+    // 7. Customer approval is idempotent -> Wallet already credited & InventoryBatch created
     const approveRes = await request(app.getHttpServer())
       .post(`/api/v1/bookings/${bookingId}/approve`)
       .set('Authorization', `Bearer ${customerToken}`)
@@ -174,7 +172,7 @@ describe('WRAPSCRAP Enterprise Ecosystem E2E Lifecycle', () => {
     const walletRes = await request(app.getHttpServer())
       .get('/api/v1/wallet')
       .set('Authorization', `Bearer ${customerToken}`);
-    expect(walletRes.body.wallet.withdrawableBalanceInr).toBe(2580);
+    expect(walletRes.body.wallet.withdrawableBalanceInr).toBe(2580 + 645);
 
     // 8. Recycler registers, gets approved, browses inventory, places atomic Purchase Order
     const recReg = await request(app.getHttpServer()).post('/api/v1/auth/register').send({

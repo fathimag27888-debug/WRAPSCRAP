@@ -21,6 +21,7 @@ import {
   Tag,
   Trash2,
   Truck,
+  Wallet,
   X,
 } from 'lucide-react';
 import { formatINR } from '@wrapscrap/config';
@@ -53,13 +54,38 @@ const STEPS = [
 
 const INSTANT_FEE = 29;
 
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(Boolean(window.Razorpay)), 15000);
+    // Remove any stuck script tag (for example one that failed earlier) and load a fresh copy.
+    document
+      .querySelectorAll<HTMLScriptElement>('script[src*="checkout.razorpay.com"]')
+      .forEach((el) => el.remove());
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => finish(Boolean(window.Razorpay));
+    script.onerror = () => finish(false);
+    document.body.appendChild(script);
+  });
+}
+
 const PICKUP_TYPES = [
   { id: 'INSTANT', title: 'Instant Pickup', desc: 'Collector dispatched right away', fee: '₹29 pickup fee' },
-  { id: 'SCHEDULED', title: 'Scheduled Pickup', desc: 'Choose a convenient date and slot', fee: 'Free pickup' },
-  { id: 'RECURRING', title: 'Recurring Pickup', desc: 'Weekly / bi-weekly / monthly collection', fee: 'Free pickup' },
-  { id: 'BULK', title: 'Bulk / Commercial', desc: 'Factories, warehouses and large lots', fee: 'Free pickup · inspection' },
-  { id: 'APARTMENT', title: 'Apartment Collection', desc: 'Society-level dry & organic waste', fee: 'Free pickup' },
-  { id: 'COMMERCIAL', title: 'Commercial Pickup', desc: 'Offices, retail stores and hotels', fee: 'Free pickup · inspection' },
+  { id: 'SCHEDULED', title: 'Scheduled Pickup', desc: 'Choose a convenient date and slot', fee: '₹29 pickup fee' },
+  { id: 'RECURRING', title: 'Recurring Pickup', desc: 'Weekly / bi-weekly / monthly collection', fee: '₹29 pickup fee' },
+  { id: 'BULK', title: 'Bulk / Commercial', desc: 'Factories, warehouses and large lots', fee: '₹29 pickup fee · inspection' },
+  { id: 'APARTMENT', title: 'Apartment Collection', desc: 'Society-level dry & organic waste', fee: '₹29 pickup fee' },
+  { id: 'COMMERCIAL', title: 'Commercial Pickup', desc: 'Offices, retail stores and hotels', fee: '₹29 pickup fee · inspection' },
 ];
 
 const SLOTS = [
@@ -74,7 +100,7 @@ const SLOTS = [
 export default function CheckoutPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { items, clear, count } = useBasket();
   const { cityCode, pincode, cityName } = useLocation();
 
@@ -91,6 +117,8 @@ export default function CheckoutPage() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [createdBooking, setCreatedBooking] = useState<{ _id: string; bookingRef: string; collectionFeeInr: number } | null>(null);
   const [mockRzp, setMockRzp] = useState<{ bookingId: string; razorpayOrderId: string; amountInr: number } | null>(null);
+  const [rzpOpen, setRzpOpen] = useState(false);
+  const [payMethod, setPayMethod] = useState<'razorpay' | 'wallet'>('razorpay');
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -99,10 +127,26 @@ export default function CheckoutPage() {
   }, [cityCode, pincode]);
 
   useEffect(() => {
-    if (!user) {
+    if (!authLoading && !user) {
       router.replace('/login?next=/checkout');
     }
-  }, [user, router]);
+  }, [user, authLoading, router]);
+
+  const walletQ = useQuery({
+    queryKey: ['my-wallet'],
+    queryFn: () => apiFetch<{ wallet: { withdrawableBalanceInr: number; promoCreditsInr: number } }>('/api/v1/wallet'),
+    enabled: Boolean(user),
+  });
+  const walletBalance =
+    Math.round(((walletQ.data?.wallet.withdrawableBalanceInr ?? 0) + (walletQ.data?.wallet.promoCreditsInr ?? 0)) * 100) / 100;
+
+  const rzpStatusQ = useQuery({
+    queryKey: ['razorpay-status'],
+    queryFn: () => apiFetch<{ configured: boolean; testMode: boolean; keyId: string }>('/api/v1/payments/razorpay/status'),
+    enabled: Boolean(user),
+  });
+  const razorpayReady = rzpStatusQ.data?.configured ?? true;
+  const razorpayTestMode = Boolean(rzpStatusQ.data?.testMode);
 
   const serviceQ = useQuery({
     queryKey: ['checkout-serviceability', draft.pincode],
@@ -121,7 +165,7 @@ export default function CheckoutPage() {
     });
   }
 
-  const pickupFee = draft.pickupType === 'INSTANT' ? INSTANT_FEE : 0;
+  const pickupFee = INSTANT_FEE;
 
   useEffect(() => {
     let cancelled = false;
@@ -179,6 +223,15 @@ export default function CheckoutPage() {
 
   function todayStr() {
     const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function tomorrowStr() {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
@@ -306,7 +359,25 @@ export default function CheckoutPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch<{ booking: { _id: string; bookingRef: string; collectionFeeInr: number } }>(
+      const useWallet = summary.collectionCharges > 0 && payMethod === 'wallet';
+      if (summary.collectionCharges > 0 && !useWallet) {
+        const rzpStatus = await apiFetch<{ configured: boolean; testMode: boolean }>(
+          '/api/v1/payments/razorpay/status',
+        );
+        if (!rzpStatus.configured) {
+          setError(
+            'Razorpay is not configured. Add your Razorpay Test Key ID and Test Key Secret in Admin → Integration Center → Razorpay, then try again.',
+          );
+          return;
+        }
+      }
+      if (useWallet && walletBalance < summary.collectionCharges) {
+        setError('Your wallet balance is lower than the payable amount. Choose Razorpay or add balance first.');
+        return;
+      }
+      const res = await apiFetch<{
+        booking: { _id?: string; id?: string; bookingRef: string; collectionFeeInr: number };
+      }>(
         '/api/v1/bookings',
         {
           method: 'POST',
@@ -326,16 +397,40 @@ export default function CheckoutPage() {
               estimatedQty: i.qty,
               condition: i.condition || 'Good',
               note: i.note || undefined,
+              customName: i.customName || (i.materialId.includes('::custom:') ? i.name : undefined),
             })),
           }),
         },
       );
-      const booking = res.booking;
+      const booking = {
+        ...res.booking,
+        _id: res.booking._id || res.booking.id || '',
+      };
+      if (!booking._id) {
+        throw new Error('Booking was created but its id is missing from the server response. Please check My Pickups.');
+      }
       setCreatedBooking(booking);
       queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
 
       if (booking.collectionFeeInr > 0) {
-        await startPayment(booking);
+        try {
+          if (useWallet) await payFromWallet(booking);
+          else await startPayment(booking);
+        } catch (payErr) {
+          setRzpOpen(false);
+          // Payment could not start, so cancel the booking instead of taking the order unpaid.
+          try {
+            await apiFetch(`/api/v1/bookings/${booking._id}/status`, {
+              method: 'POST',
+              body: JSON.stringify({ status: 'CANCELLED', note: 'Payment could not be started' }),
+            });
+          } catch {
+            // ignore cancel failure
+          }
+          setCreatedBooking(null);
+          queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+          throw payErr;
+        }
       } else {
         clear();
         router.push(`/track/${booking._id}?new=1`);
@@ -347,22 +442,45 @@ export default function CheckoutPage() {
     }
   }
 
+  async function payFromWallet(booking: { _id: string; bookingRef: string; collectionFeeInr: number }) {
+    await apiFetch('/api/v1/payments/wallet/pay', {
+      method: 'POST',
+      body: JSON.stringify({ bookingId: booking._id }),
+    });
+    queryClient.invalidateQueries({ queryKey: ['my-wallet'] });
+    clear();
+    router.push(`/track/${booking._id}?paid=1&wallet=1`);
+  }
+
   async function startPayment(booking: { _id: string; bookingRef: string; collectionFeeInr: number }) {
     const rzpOrderRes = await apiFetch<{
-      razorpayOrder: { id: string; amount: number; currency: string; mode: string; keyId: string };
+      razorpayOrder: {
+        id: string;
+        amount: number;
+        currency: string;
+        mode: string;
+        keyId: string;
+        testMode?: boolean;
+      };
     }>('/api/v1/payments/razorpay/order', {
       method: 'POST',
       body: JSON.stringify({ bookingId: booking._id, idempotencyKey: `idem_${booking._id}` }),
     });
-    const rzpKey = rzpOrderRes.razorpayOrder.keyId;
-    if (rzpOrderRes.razorpayOrder.mode === 'live' && rzpKey && window.Razorpay) {
+    const order = rzpOrderRes.razorpayOrder;
+    const realOrder = order.mode === 'live' && Boolean(order.keyId) && Boolean(order.id) && !order.id.startsWith('order_mock_');
+    if (realOrder) {
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        throw new Error('Could not load Razorpay Checkout. Check your internet connection and try again.');
+      }
+      setRzpOpen(true);
       const rzp = new window.Razorpay({
-        key: rzpKey,
-        amount: rzpOrderRes.razorpayOrder.amount,
-        currency: 'INR',
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency || 'INR',
         name: 'WRAPSCRAP',
-        description: `Pickup ${booking.bookingRef}`,
-        order_id: rzpOrderRes.razorpayOrder.id,
+        description: `Pickup ${booking.bookingRef}${order.testMode ? ' (Test Mode)' : ''}`,
+        order_id: order.id,
         theme: { color: '#0B6B43' },
         handler: async (resp: any) => {
           try {
@@ -383,17 +501,23 @@ export default function CheckoutPage() {
         },
         modal: {
           ondismiss: () => {
+            setRzpOpen(false);
             setBusy(false);
-            setError('Payment window closed. Your pickup is created — you can complete payment from the pickup page.');
+            setError('Payment window closed. Your pickup is saved — you can complete payment from the pickup page.');
           },
         },
+      });
+      rzp.on?.('payment.failed', (resp: any) => {
+        setRzpOpen(false);
+        setBusy(false);
+        setError(resp?.error?.description || 'Payment failed. Try again.');
       });
       rzp.open();
       return;
     }
     setMockRzp({
       bookingId: booking._id,
-      razorpayOrderId: rzpOrderRes.razorpayOrder.id,
+      razorpayOrderId: order.id,
       amountInr: booking.collectionFeeInr,
     });
   }
@@ -422,7 +546,7 @@ export default function CheckoutPage() {
     }
   }
 
-  if (!user) {
+  if (authLoading || !user) {
     return null;
   }
 
@@ -441,7 +565,7 @@ export default function CheckoutPage() {
     );
   }
 
-  if (createdBooking && !mockRzp) {
+  if (createdBooking && !mockRzp && !rzpOpen) {
     // Payment pending state (e.g., Razorpay dismissed or failure) — booking already created
     return (
       <div className="container-page py-12">
@@ -453,11 +577,51 @@ export default function CheckoutPage() {
           <p className="mt-2 text-sm text-charcoal/60">
             Payment of {formatINR(createdBooking.collectionFeeInr)} is pending for this pickup.
           </p>
+          {razorpayTestMode && (
+            <p className="mt-2 inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-[11px] font-extrabold text-amber-800">
+              Razorpay Test Mode
+            </p>
+          )}
           {error && <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">{error}</p>}
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <button type="button" onClick={() => startPayment(createdBooking)} className="btn-primary">
-              <CreditCard className="h-4 w-4" /> Pay {formatINR(createdBooking.collectionFeeInr)} now
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await startPayment(createdBooking);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Could not start payment');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="btn-primary"
+            >
+              <CreditCard className="h-4 w-4" /> Pay {formatINR(createdBooking.collectionFeeInr)} via Razorpay
             </button>
+            {walletBalance >= createdBooking.collectionFeeInr && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await payFromWallet(createdBooking);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Could not pay from wallet');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="btn-primary"
+              >
+                <Wallet className="h-4 w-4" /> Pay {formatINR(createdBooking.collectionFeeInr)} from wallet
+              </button>
+            )}
             <Link href={`/track/${createdBooking._id}`} className="btn-ghost">
               View pickup
             </Link>
@@ -706,12 +870,28 @@ export default function CheckoutPage() {
                 <div className="mt-4 space-y-4">
                   <div>
                     <label className="text-xs font-bold text-ink">Pickup date</label>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => patchDraft({ date: todayStr() })}
+                        className={`chip ${draft.date === todayStr() ? 'chip-active' : ''}`}
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => patchDraft({ date: tomorrowStr() })}
+                        className={`chip ${draft.date === tomorrowStr() ? 'chip-active' : ''}`}
+                      >
+                        Tomorrow
+                      </button>
+                    </div>
                     <input
                       type="date"
                       min={todayStr()}
                       value={draft.date}
                       onChange={(e) => patchDraft({ date: e.target.value })}
-                      className="input mt-1 !py-2.5 text-sm font-bold"
+                      className="input mt-2 !py-2.5 text-sm font-bold"
                     />
                   </div>
                   <div>
@@ -922,7 +1102,7 @@ export default function CheckoutPage() {
                   <div className="font-extrabold text-ink">Payment & payout</div>
                   <p className="mt-2 leading-relaxed text-charcoal/65">
                     {summary.collectionCharges > 0
-                      ? `You will pay ${formatINR(summary.collectionCharges)} via Razorpay at confirmation (disposal/pickup charges).`
+                      ? `You will pay ${formatINR(summary.collectionCharges)} at confirmation via Razorpay${razorpayTestMode ? ' Test Mode' : ''} (UPI / cards / netbanking) or from your WRAPSCRAP wallet (balance ${formatINR(walletBalance)}).`
                       : 'No payment is needed now — pickup fees are ₹0.'}
                   </p>
                   <p className="mt-2 leading-relaxed text-charcoal/65">
@@ -956,27 +1136,76 @@ export default function CheckoutPage() {
                     <strong className="text-ink">Collection:</strong> {PICKUP_TYPES.find((t) => t.id === draft.pickupType)?.title}
                     {draft.pickupType !== 'INSTANT' && draft.date ? ` · ${draft.date} · ${draft.slot}` : ' · Immediate dispatch'}
                   </div>
-                  <div>
-                    <strong className="text-ink">Payable now:</strong> {formatINR(summary.collectionCharges)}
+                  <div><strong className="text-ink">Payable now:</strong> {formatINR(summary.collectionCharges)}
                     {draft.couponCode && summary.discount > 0 ? ` (after ${draft.couponCode})` : ''}
                   </div>
+
                   <div>
                     <strong className="text-ink">Estimated settlement:</strong> {formatINR(Math.abs(summary.netSettlement))}{' '}
                     {summary.netSettlement >= 0 ? 'to you after approval' : 'payable'}
                   </div>
                 </div>
               </div>
+              {summary.collectionCharges > 0 && (
+                <div className="mt-4 space-y-2">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-charcoal/50">Payment method</div>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('razorpay')}
+                    disabled={!razorpayReady}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-xs transition ${
+                      payMethod === 'razorpay'
+                        ? 'border-emeraldBrand bg-emeraldBrand/5'
+                        : 'border-emerald-950/[0.08] bg-white'
+                    } ${!razorpayReady ? 'cursor-not-allowed opacity-50' : ''}`}
+                  >
+                    <span className="flex items-center gap-2 font-extrabold text-ink">
+                      <CreditCard className="h-4 w-4 text-emeraldBrand" /> Razorpay
+                      <span className="font-semibold text-charcoal/50">UPI / Cards / Netbanking</span>
+                      {razorpayTestMode && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                          Test Mode
+                        </span>
+                      )}
+                    </span>
+                    {payMethod === 'razorpay' && <Check className="h-4 w-4 text-emeraldBrand" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('wallet')}
+                    disabled={walletBalance < summary.collectionCharges}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-xs transition ${
+                      payMethod === 'wallet'
+                        ? 'border-emeraldBrand bg-emeraldBrand/5'
+                        : 'border-emerald-950/[0.08] bg-white'
+                    } ${walletBalance < summary.collectionCharges ? 'cursor-not-allowed opacity-50' : ''}`}
+                  >
+                    <span className="flex items-center gap-2 font-extrabold text-ink">
+                      <Wallet className="h-4 w-4 text-emeraldBrand" /> WRAPSCRAP Wallet
+                      <span className="font-semibold text-charcoal/50">Balance {formatINR(walletBalance)}</span>
+                    </span>
+                    {payMethod === 'wallet' && <Check className="h-4 w-4 text-emeraldBrand" />}
+                  </button>
+                  {walletBalance < summary.collectionCharges && (
+                    <p className="text-[11px] text-charcoal/50">
+                      Wallet balance is not enough for this payment. Choose Razorpay.
+                    </p>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={confirmBooking}
                 disabled={busy}
                 className="btn-primary mt-5 w-full"
               >
-                <CreditCard className="h-4 w-4" />
+                {summary.collectionCharges > 0 && payMethod === 'wallet' ? <Wallet className="h-4 w-4" /> : <CreditCard className="h-4 w-4" />}
                 {busy
                   ? 'Confirming pickup…'
                   : summary.collectionCharges > 0
-                    ? `Confirm & Pay ${formatINR(summary.collectionCharges)} via Razorpay`
+                    ? payMethod === 'wallet'
+                      ? `Confirm & Pay ${formatINR(summary.collectionCharges)} from Wallet`
+                      : `Confirm & Pay ${formatINR(summary.collectionCharges)} via Razorpay`
                     : 'Confirm Pickup Request'}
               </button>
             </div>

@@ -1,23 +1,19 @@
 import { INestApplication } from '@nestjs/common';
-import { MongooseModule, getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { decryptJson, encryptJson, maskSecret, sanitizeErrorMessage } from '../src/common/secrets';
 
 describe('WRAPSCRAP Integration Center & Auth Security', () => {
   let app: INestApplication;
-  let mongod: MongoMemoryServer;
   let moduleRef: any;
   let adminToken: string;
   let customerToken: string;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
-    mongod = await MongoMemoryServer.create();
     moduleRef = await Test.createTestingModule({
-      imports: [MongooseModule.forRoot(mongod.getUri()), AppModule],
+      imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -43,7 +39,6 @@ describe('WRAPSCRAP Integration Center & Auth Security', () => {
 
   afterAll(async () => {
     await app.close();
-    if (mongod) await mongod.stop();
   });
 
   it('encrypts, decrypts and masks secrets safely', () => {
@@ -77,7 +72,7 @@ describe('WRAPSCRAP Integration Center & Auth Security', () => {
       .get('/api/v1/admin/integrations')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(list.status).toBe(200);
-    expect(list.body.integrations).toHaveLength(6);
+    expect(list.body.integrations).toHaveLength(7);
     expect(JSON.stringify(list.body)).not.toContain('encryptedCredentials');
 
     const smtp = await request(app.getHttpServer())
@@ -204,25 +199,27 @@ describe('WRAPSCRAP Integration Center & Auth Security', () => {
       .post('/api/v1/auth/otp/send')
       .send({ phone: '+919845777777', role: 'CUSTOMER' });
     expect(sent.status).toBe(201);
-    const otpModel = moduleRef.get(getModelToken('OtpChallengeDoc'));
-    await otpModel.updateMany({ phone: '+919845777777' }, { expiresAt: new Date(Date.now() - 1000) });
+    const { OtpChallenge } = await import('../src/database/entities');
+    await OtpChallenge.update({ phone: '+919845777777' }, { expiresAt: new Date(Date.now() - 1000) });
     const expired = await request(app.getHttpServer())
       .post('/api/v1/auth/otp/verify')
       .send({ phone: '+919845777777', otp: sent.body.devOtp, role: 'CUSTOMER' });
     expect(expired.status).toBe(400);
 
-    const resetModel = moduleRef.get(getModelToken('PasswordResetTokenDoc'));
-    const userModel = moduleRef.get(getModelToken('UserDoc'));
-    const customer = await userModel.findOne({ phone: '+919845555555' });
+    const { PasswordResetToken, User } = await import('../src/database/entities');
+    const customer = await User.findOne({ where: { phone: '+919845555555' } });
+    if (!customer) throw new Error('customer not found');
     const crypto = await import('node:crypto');
     const raw = crypto.randomBytes(32).toString('hex');
     const env = (await import('../src/config/env')).env;
     const hash = crypto.createHmac('sha256', env.otpSecret).update(raw).digest('hex');
-    await resetModel.create({
-      userId: customer._id,
-      tokenHash: hash,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-    });
+    await PasswordResetToken.save(
+      PasswordResetToken.create({
+        userId: customer.id,
+        tokenHash: hash,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      }),
+    );
 
     const reset = await request(app.getHttpServer())
       .post('/api/v1/auth/reset-password')

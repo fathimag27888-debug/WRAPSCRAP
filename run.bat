@@ -49,6 +49,12 @@ if not exist .env (
     echo.
 )
 
+REM Ensure local PostgreSQL is running (the API database monitor also starts it if needed)
+docker compose up -d postgres >nul 2>nul
+if %errorlevel% neq 0 (
+    echo [WARN] Could not start PostgreSQL with Docker. The API will try to start it automatically.
+)
+
 echo [INFO] WRAPSCRAP Frontend ^& Backend Launcher
 echo.
 
@@ -79,7 +85,7 @@ goto MAIN_MENU
 echo.
 echo [INFO] Starting WRAPSCRAP - Both services...
 echo.
-echo [INFO] Ensure MongoDB is running on mongodb://127.0.0.1:27017
+echo [INFO] Ensure PostgreSQL is running on localhost:5432
 echo [INFO] Ensure Redis is running on redis://127.0.0.1:6379
 echo.
 
@@ -111,7 +117,7 @@ echo   Default Recycler: +919845000033 / Wrapscrap@2026
 echo.
 echo   Razorpay test/mock checkout is configured via .env.
 echo   To seed the database, choose option [4] or run: pnpm seed
-echo   To stop services, close the API and Web terminal windows.
+echo   To stop services gracefully, press Ctrl+C in the API and Web terminal windows.
 echo.
 pause >nul
 start http://localhost:3000
@@ -121,7 +127,7 @@ goto MAIN_MENU
 echo.
 echo [INFO] Starting WRAPSCRAP Backend Only...
 echo.
-echo [INFO] Ensure MongoDB is running on mongodb://127.0.0.1:27017
+echo [INFO] Ensure PostgreSQL is running on localhost:5432
 echo [INFO] Ensure Redis is running on redis://127.0.0.1:6379
 echo.
 echo [INFO] Starting NestJS API on port 4000...
@@ -141,11 +147,11 @@ goto MAIN_MENU
 :SEED_DB
 echo.
 echo [INFO] Seeding WRAPSCRAP database (materials, coupons, demo accounts)...
-echo [INFO] Ensure MongoDB is running on mongodb://127.0.0.1:27017
+echo [INFO] Ensure PostgreSQL is running on localhost:5432
 echo.
 call pnpm seed
 if %errorlevel% neq 0 (
-    echo [ERROR] Database seed failed. Check MongoDB and try again.
+    echo [ERROR] Database seed failed. Check PostgreSQL and try again.
 ) else (
     echo [INFO] Database seed complete.
 )

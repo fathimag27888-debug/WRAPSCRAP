@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, Building2, Eye, EyeOff, Factory, Home, Loader2, Truck } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { CITY_OPTIONS } from '../../lib/catalog';
 import { useAuth } from '../../components/Providers';
 import { AuthAlert, AuthLayout } from '../../components/AuthLayout';
 import type { AuthUserDTO } from '@wrapscrap/shared-types';
@@ -15,12 +16,6 @@ const ROLES = [
   { value: 'RECYCLER', label: 'Recycler', desc: 'Recycling business', icon: Factory },
   { value: 'CORPORATE', label: 'Corporate', desc: 'Institutional customer', icon: Building2 },
 ] as const;
-
-const CITIES = [
-  { value: 'MYSURU', label: 'Mysuru' },
-  { value: 'BENGALURU', label: 'Bengaluru' },
-  { value: 'MANGALURU', label: 'Mangaluru' },
-];
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -216,9 +211,9 @@ export default function RegisterPage() {
                 onChange={(e) => setForm({ ...form, cityCode: e.target.value })}
                 className="input mt-1.5"
               >
-                {CITIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
+                {CITY_OPTIONS.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}, {c.state}
                   </option>
                 ))}
               </select>

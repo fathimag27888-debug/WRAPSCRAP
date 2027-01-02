@@ -1,6 +1,4 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
 import {
   decryptJson,
   encryptJson,
@@ -9,7 +7,8 @@ import {
   sanitizeErrorMessage,
   SECRET_MASK,
 } from '../../common/secrets';
-import { AuditLogDoc, IntegrationConfigDoc, IntegrationLogDoc } from '../../database/schemas';
+import { AuditLog, IntegrationConfig, IntegrationLog } from '../../database/entities';
+import { In } from 'typeorm';
 import { IntegrationSettingsService } from '../integrations/integration-settings.service';
 import { IntegrationTestersService, TesterResult } from './integration-testers.service';
 import {
@@ -50,9 +49,6 @@ export interface IntegrationView {
 @Injectable()
 export class IntegrationConfigService {
   constructor(
-    @InjectModel(IntegrationConfigDoc.name) private configModel: Model<IntegrationConfigDoc>,
-    @InjectModel(IntegrationLogDoc.name) private logModel: Model<IntegrationLogDoc>,
-    @InjectModel(AuditLogDoc.name) private auditModel: Model<AuditLogDoc>,
     private testers: IntegrationTestersService,
     private legacySettings: IntegrationSettingsService,
   ) {}
@@ -108,7 +104,7 @@ export class IntegrationConfigService {
    */
   private mergeBody(
     def: ProviderDefinition,
-    existing: IntegrationConfigDoc | null,
+    existing: IntegrationConfig | null,
     body: Record<string, unknown>,
   ) {
     const existingPublic = (existing?.publicConfiguration || {}) as Record<string, unknown>;
@@ -167,7 +163,7 @@ export class IntegrationConfigService {
     }
   }
 
-  private serialize(def: ProviderDefinition, doc: IntegrationConfigDoc | null): IntegrationView {
+  private serialize(def: ProviderDefinition, doc: IntegrationConfig | null): IntegrationView {
     const credentials = decryptJson<Record<string, string>>(doc?.encryptedCredentials as any);
     const credentialInfo: Record<string, { present: boolean; hint: string }> = {};
     for (const field of def.fields) {
@@ -211,31 +207,31 @@ export class IntegrationConfigService {
     metadata?: Record<string, unknown>;
     actorId?: string;
   }) {
-    await this.logModel.create(entry).catch(() => undefined);
+    await IntegrationLog.save(IntegrationLog.create(entry)).catch(() => undefined);
   }
 
   async audit(actorId: string, action: string, provider: string, metadata?: Record<string, unknown>) {
-    await this.auditModel
-      .create({
+    await AuditLog.save(
+      AuditLog.create({
         actorId,
         actorRole: 'SUPER_ADMIN',
         action,
         targetType: 'IntegrationConfig',
         targetId: provider,
         metadata: metadata || {},
-      })
-      .catch(() => undefined);
+      }),
+    ).catch(() => undefined);
   }
 
   async list(): Promise<IntegrationView[]> {
-    const docs = await this.configModel.find();
-    const byProvider = new Map(docs.map((d: any) => [d.provider as string, d as IntegrationConfigDoc]));
+    const docs = await IntegrationConfig.find();
+    const byProvider = new Map(docs.map((d: any) => [d.provider as string, d as IntegrationConfig]));
     return PROVIDERS.map((def) => this.serialize(def, byProvider.get(def.id) || null));
   }
 
   async get(provider: string): Promise<IntegrationView> {
     const def = this.requireProvider(provider);
-    const doc = await this.configModel.findOne({ provider });
+    const doc = await IntegrationConfig.findOne({ where: { provider } });
     return this.serialize(def, doc);
   }
 
@@ -264,11 +260,11 @@ export class IntegrationConfigService {
   async getLogs(limit = 100, provider?: string) {
     const filter = provider ? { provider } : {};
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
-    return this.logModel.find(filter).sort({ createdAt: -1 }).limit(safeLimit).lean();
+    return IntegrationLog.find({ where: filter, order: { createdAt: 'DESC' }, take: safeLimit });
   }
 
   private async channelReady(): Promise<boolean> {
-    const docs = await this.configModel.find({ provider: { $in: ['brevo-sms', 'brevo-email', 'brevo-smtp'] } });
+    const docs = await IntegrationConfig.find({ where: { provider: In(['brevo-sms', 'brevo-email', 'brevo-smtp']) } });
     return docs.some((doc: any) => {
       const creds = decryptJson<Record<string, string>>(doc.encryptedCredentials);
       return Boolean(creds.apiKey || (creds.password && doc.provider === 'brevo-smtp'));
@@ -282,8 +278,9 @@ export class IntegrationConfigService {
     options: { partial?: boolean; action?: string } = {},
   ): Promise<IntegrationView> {
     const def = this.requireProvider(provider);
-    const existing = await this.configModel.findOne({ provider });
+    const existing = await IntegrationConfig.findOne({ where: { provider } });
     const { publicConfig, credentials, touchedFields, touchedSecrets } = this.mergeBody(def, existing, body || {});
+    if (def.id === 'razorpay') publicConfig.mode = 'test';
 
     if (!options.partial) this.assertComplete(def, publicConfig, credentials);
 
@@ -297,10 +294,10 @@ export class IntegrationConfigService {
 
     const doc =
       existing ||
-      new (this.configModel as any)({
+      IntegrationConfig.create({
         provider: def.id,
         service: def.service,
-        environment: def.id === 'razorpay' ? String(publicConfig.mode || 'test') : 'production',
+        environment: def.id === 'razorpay' ? 'test' : 'production',
         createdBy: adminId,
       });
 
@@ -314,7 +311,7 @@ export class IntegrationConfigService {
       doc.healthStatus = doc.isEnabled ? 'disconnected' : hasAnyCredential ? 'disconnected' : 'not_configured';
       doc.lastError = credsChanged ? doc.lastError : undefined;
     }
-    doc.environment = def.id === 'razorpay' ? String(publicConfig.mode || 'test') : doc.environment || 'production';
+    doc.environment = def.id === 'razorpay' ? 'test' : doc.environment || 'production';
     doc.updatedBy = adminId;
     await doc.save();
 
@@ -346,23 +343,24 @@ export class IntegrationConfigService {
     options: { sendTo?: string } = {},
   ) {
     const def = this.requireProvider(provider);
-    const existing = await this.configModel.findOne({ provider });
+    const existing = await IntegrationConfig.findOne({ where: { provider } });
     const merged = this.mergeBody(def, existing, body || {});
+    if (def.id === 'razorpay') merged.publicConfig.mode = 'test';
     this.assertComplete(def, merged.publicConfig, merged.credentials);
 
     const doc =
       existing ||
-      new (this.configModel as any)({
+      IntegrationConfig.create({
         provider: def.id,
         service: def.service,
-        environment: def.id === 'razorpay' ? String(merged.publicConfig.mode || 'test') : 'production',
+        environment: def.id === 'razorpay' ? 'test' : 'production',
         createdBy: adminId,
         secretVersion: 1,
       });
 
     doc.publicConfiguration = merged.publicConfig;
     doc.encryptedCredentials = encryptJson(merged.credentials, doc.secretVersion || 1) as any;
-    doc.environment = def.id === 'razorpay' ? String(merged.publicConfig.mode || 'test') : doc.environment || 'production';
+    doc.environment = def.id === 'razorpay' ? 'test' : doc.environment || 'production';
     doc.healthStatus = 'testing';
     doc.lastTestedAt = new Date();
     doc.updatedBy = adminId;
@@ -430,18 +428,10 @@ export class IntegrationConfigService {
 
   async activate(provider: string, body: Record<string, unknown>, adminId: string) {
     const def = this.requireProvider(provider);
-    const doc = await this.configModel.findOne({ provider });
+    const doc = await IntegrationConfig.findOne({ where: { provider } });
     if (!doc) throw new BadRequestException('Configure this integration and run a successful test first.');
     if (!doc.isValidated || doc.healthStatus !== 'connected') {
       throw new BadRequestException('Run a successful connection test before activating this integration.');
-    }
-    if (def.id === 'razorpay' && String(doc.publicConfiguration?.mode || 'test') === 'live') {
-      if (body?.confirmLive !== true) {
-        throw new BadRequestException(
-          'Live Razorpay mode needs explicit Super Admin confirmation. Send confirmLive: true to activate.',
-        );
-      }
-      await this.audit(adminId, 'INTEGRATION_LIVE_MODE_CONFIRMED', def.id, { mode: 'live' });
     }
     doc.isEnabled = true;
     doc.updatedBy = adminId;
@@ -456,14 +446,14 @@ export class IntegrationConfigService {
       actorId: adminId,
     });
     await this.audit(adminId, 'INTEGRATION_ACTIVATE', def.id, {
-      mode: String(doc.publicConfiguration?.mode || ''),
+      mode: def.id === 'razorpay' ? 'test' : String(doc.publicConfiguration?.mode || ''),
     });
     return this.serialize(def, doc);
   }
 
   async deactivate(provider: string, adminId: string) {
     const def = this.requireProvider(provider);
-    const doc = await this.configModel.findOne({ provider });
+    const doc = await IntegrationConfig.findOne({ where: { provider } });
     if (!doc) throw new NotFoundException('Integration is not configured');
     doc.isEnabled = false;
     doc.healthStatus = 'disabled';
@@ -484,7 +474,7 @@ export class IntegrationConfigService {
 
   async rotateSecret(provider: string, body: Record<string, unknown>, adminId: string) {
     const def = this.requireProvider(provider);
-    const doc = await this.configModel.findOne({ provider });
+    const doc = await IntegrationConfig.findOne({ where: { provider } });
     if (!doc) throw new BadRequestException('Configure this integration first.');
     const existingSecrets = decryptJson<Record<string, string>>(doc.encryptedCredentials as any);
     let rotated: string[] = [];
@@ -528,7 +518,7 @@ export class IntegrationConfigService {
   /** Auth policy accessor: returns stored public settings merged with defaults. */
   async getAuthPolicy() {
     const def = this.requireProvider('auth-otp');
-    const doc = await this.configModel.findOne({ provider: 'auth-otp' });
+    const doc = await IntegrationConfig.findOne({ where: { provider: 'auth-otp' } });
     return {
       ...fieldDefaults(def),
       ...((doc?.publicConfiguration || {}) as Record<string, unknown>),

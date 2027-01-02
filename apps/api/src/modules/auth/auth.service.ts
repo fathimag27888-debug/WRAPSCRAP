@@ -10,21 +10,20 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { MoreThan, IsNull } from 'typeorm';
 import { normalizeIndianPhone } from '@wrapscrap/config';
 import type { UserRole } from '@wrapscrap/shared-types';
 import { env } from '../../config/env';
 import { RedisService } from '../../common/redis.service';
 import {
-  AuditLogDoc,
-  CustomerProfileDoc,
-  OtpChallengeDoc,
-  PasswordResetTokenDoc,
-  RefreshTokenDoc,
-  UserDoc,
-  WalletDoc,
-} from '../../database/schemas';
+  AuditLog,
+  CustomerProfile,
+  OtpChallenge,
+  PasswordResetToken,
+  RefreshToken,
+  User,
+  Wallet,
+} from '../../database/entities';
 import { IntegrationConfigService } from '../integration-center/integration-config.service';
 import { wrapWrapscrapEmail } from '../integration-center/notification-engine.service';
 import { IntegrationSettingsService } from '../integrations/integration-settings.service';
@@ -37,13 +36,6 @@ const LOCK_MINUTES = 15;
 @Injectable()
 export class AuthService {
   constructor(
-    @InjectModel(UserDoc.name) private userModel: Model<UserDoc>,
-    @InjectModel(OtpChallengeDoc.name) private otpModel: Model<OtpChallengeDoc>,
-    @InjectModel(RefreshTokenDoc.name) private refreshModel: Model<RefreshTokenDoc>,
-    @InjectModel(WalletDoc.name) private walletModel: Model<WalletDoc>,
-    @InjectModel(CustomerProfileDoc.name) private customerModel: Model<CustomerProfileDoc>,
-    @InjectModel(PasswordResetTokenDoc.name) private resetModel: Model<PasswordResetTokenDoc>,
-    @InjectModel(AuditLogDoc.name) private auditModel: Model<AuditLogDoc>,
     private redis: RedisService,
     private settings: IntegrationSettingsService,
     private messaging: MessagingService,
@@ -55,16 +47,20 @@ export class AuthService {
   }
 
   private async audit(action: string, targetId: string, metadata?: Record<string, unknown>) {
-    await this.auditModel
-      .create({
-        actorId: targetId,
-        actorRole: 'USER',
-        action,
-        targetType: 'User',
-        targetId,
-        metadata: metadata || {},
-      })
-      .catch(() => undefined);
+    try {
+      await AuditLog.save(
+        AuditLog.create({
+          actorId: targetId,
+          actorRole: 'USER',
+          action,
+          targetType: 'User',
+          targetId,
+          metadata: metadata || {},
+        }),
+      );
+    } catch {
+      // ignore
+    }
   }
 
   signAccessToken(user: { id: string; role: string; phone: string; cityCode: string }): string {
@@ -75,24 +71,26 @@ export class AuthService {
     );
   }
 
-  private async issueTokens(user: UserDoc) {
+  private async issueTokens(user: User) {
     const accessToken = this.signAccessToken({
-      id: (user as any)._id.toString(),
+      id: user.id,
       role: user.role,
       phone: user.phone,
       cityCode: user.cityCode,
     });
     const rawRefresh = crypto.randomBytes(40).toString('hex');
-    await this.refreshModel.create({
-      userId: (user as any)._id,
-      tokenHash: this.hmac(rawRefresh),
-      expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000),
-    });
+    await RefreshToken.save(
+      RefreshToken.create({
+        userId: user.id,
+        tokenHash: this.hmac(rawRefresh),
+        expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000),
+      }),
+    );
     return {
       accessToken,
       refreshToken: rawRefresh,
       user: {
-        id: (user as any)._id.toString(),
+        id: user.id,
         phone: user.phone,
         email: user.email,
         emailVerifiedAt: user.emailVerifiedAt,
@@ -105,7 +103,7 @@ export class AuthService {
     };
   }
 
-  private async createEmailVerification(user: UserDoc): Promise<boolean> {
+  private async createEmailVerification(user: User): Promise<boolean> {
     if (!user.email) return false;
     const raw = crypto.randomBytes(32).toString('hex');
     user.emailVerificationTokenHash = this.hmac(raw);
@@ -144,8 +142,8 @@ export class AuthService {
     }
     const phone = normalizeIndianPhone(dto.phone);
     const email = dto.email?.trim().toLowerCase() || undefined;
-    const existing = await this.userModel.findOne({
-      $or: [{ phone }, ...(email ? [{ email }] : [])],
+    const existing = await User.findOne({
+      where: email ? [{ phone }, { email }] : [{ phone }],
     });
     if (existing) {
       throw new BadRequestException(
@@ -155,7 +153,7 @@ export class AuthService {
       );
     }
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    const user = await this.userModel.create({
+    const user = User.create({
       phone,
       email,
       passwordHash,
@@ -163,9 +161,10 @@ export class AuthService {
       role: dto.role,
       cityCode: dto.cityCode,
     });
-    await this.walletModel.create({ userId: user._id });
+    await user.save();
+    await Wallet.save(Wallet.create({ userId: user.id }));
     if (dto.role === 'CUSTOMER' || dto.role === 'CORPORATE') {
-      await this.customerModel.create({ userId: user._id });
+      await CustomerProfile.save(CustomerProfile.create({ userId: user.id }));
     }
 
     const verificationSent = await this.createEmailVerification(user);
@@ -185,13 +184,13 @@ export class AuthService {
         })
         .catch(() => undefined);
     }
-    await this.audit('AUTH_REGISTER', (user as any)._id.toString(), { role: dto.role });
+    await this.audit('AUTH_REGISTER', user.id, { role: dto.role });
 
     return { ...(await this.issueTokens(user)), emailVerificationSent: verificationSent };
   }
 
   private async deliverOtp(
-    user: UserDoc | null,
+    user: User | null,
     phone: string,
     role: string,
     otp: string,
@@ -203,11 +202,11 @@ export class AuthService {
 
     if (policy.enableSmsOtp !== false && this.messaging.smsReady(config)) {
       try {
-        await this.messaging.sendSms(config, {
+        await         this.messaging.sendSms(config, {
           to: phone,
           content: `WRAPSCRAP: ${otp} is your verification code. Valid for ${minutes} minutes.`,
         });
-        return { delivery: 'sms' };
+        return { delivery: 'sms', ...(env.nodeEnv !== 'production' ? { devOtp: otp } : {}) };
       } catch (err) {
         if (env.nodeEnv === 'production') {
           throw new ServiceUnavailableException('SMS delivery failed. Try again later or use another login method.');
@@ -224,7 +223,7 @@ export class AuthService {
             bodyHtml: `<p>Use this code to verify your WRAPSCRAP account:</p><p style="font-size:26px;font-weight:800;letter-spacing:6px;color:#0b6b43">${otp}</p><p>It expires in ${minutes} minutes. Never share this code.</p>`,
           }),
         });
-        return { delivery: 'email' };
+        return { delivery: 'email', ...(env.nodeEnv !== 'production' ? { devOtp: otp } : {}) };
       } catch {
         if (env.nodeEnv === 'production') {
           throw new ServiceUnavailableException('Email delivery failed. Try again later.');
@@ -239,7 +238,7 @@ export class AuthService {
     return { delivery: 'dev', devOtp: otp };
   }
 
-  private async createOtpChallenge(phone: string, role: string, user: UserDoc | null) {
+  private async createOtpChallenge(phone: string, role: string, user: User | null) {
     const policy = await this.integrations.getAuthPolicy();
     const cooldown = Number(policy.resendCooldownSeconds || 30);
     const cooldownKey = `otp:cooldown:${phone}`;
@@ -253,12 +252,14 @@ export class AuthService {
 
     const ttlSeconds = Number(policy.otpTtlSeconds || 300);
     const otp = String(crypto.randomInt(100000, 999999));
-    await this.otpModel.create({
-      phone,
-      role,
-      otpHash: this.hmac(`${phone}:${role}:${otp}`),
-      expiresAt: new Date(Date.now() + ttlSeconds * 1000),
-    });
+    await OtpChallenge.save(
+      OtpChallenge.create({
+        phone,
+        role,
+        otpHash: this.hmac(`${phone}:${role}:${otp}`),
+        expiresAt: new Date(Date.now() + ttlSeconds * 1000),
+      }),
+    );
     await this.redis.set(cooldownKey, '1', cooldown);
 
     const delivery = await this.deliverOtp(user, phone, role, otp, ttlSeconds);
@@ -276,7 +277,7 @@ export class AuthService {
     const query = identifier.includes('@')
       ? { email: identifier.trim().toLowerCase() }
       : { phone: normalizeIndianPhone(identifier) };
-    const user = await this.userModel.findOne(query);
+    const user = await User.findOne({ where: query as any });
     if (!user || !user.passwordHash) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -294,7 +295,7 @@ export class AuthService {
         user.failedLoginAttempts = 0;
       }
       await user.save();
-      await this.audit('AUTH_LOGIN_FAILED', (user as any)._id.toString());
+      await this.audit('AUTH_LOGIN_FAILED', user.id);
       throw new UnauthorizedException('Invalid credentials');
     }
     if (user.status === 'SUSPENDED') {
@@ -317,7 +318,7 @@ export class AuthService {
       };
     }
 
-    await this.audit('AUTH_LOGIN', (user as any)._id.toString(), { role: user.role });
+    await this.audit('AUTH_LOGIN', user.id, { role: user.role });
     return this.issueTokens(user);
   }
 
@@ -326,31 +327,40 @@ export class AuthService {
     if (ADMIN_ROLE_SET.has(role) && !env.adminPhones.includes(phone)) {
       throw new ForbiddenException('Phone is not on the Admin allowlist');
     }
-    const user = await this.userModel.findOne({ phone });
+    const user = await User.findOne({ where: { phone } });
     return this.createOtpChallenge(phone, role, user);
   }
 
   private async verifyOtpChallenge(phone: string, role: string, otp: string) {
     const policy = await this.integrations.getAuthPolicy();
     const maxAttempts = Number(policy.maxAttempts || 5);
-    const challenge = await this.otpModel
-      .findOne({ phone, role, consumedAt: null, expiresAt: { $gt: new Date() } })
-      .sort({ createdAt: -1 });
-    if (!challenge) throw new BadRequestException('OTP expired or not found');
-    if (challenge.attempts >= maxAttempts) {
+    const challenges = await OtpChallenge.find({
+      where: { phone, role, consumedAt: IsNull(), expiresAt: MoreThan(new Date()) },
+      order: { createdAt: 'DESC' },
+    });
+    if (!challenges.length) throw new BadRequestException('OTP expired or not found');
+    const active = challenges.filter((c) => c.attempts < maxAttempts);
+    if (!active.length) {
       throw new HttpException('Max OTP attempts exceeded', HttpStatus.TOO_MANY_REQUESTS);
     }
+    // Accept any code that is still valid. A delayed delivery from an earlier request
+    // stays usable until it expires, even after a resend created a newer code.
     const expected = this.hmac(`${phone}:${role}:${otp}`);
-    const match =
-      challenge.otpHash.length === expected.length &&
-      crypto.timingSafeEqual(Buffer.from(challenge.otpHash, 'hex'), Buffer.from(expected, 'hex'));
-    if (!match) {
-      challenge.attempts += 1;
-      await challenge.save();
+    const expectedBuf = Buffer.from(expected, 'hex');
+    const matched = active.find(
+      (c) =>
+        c.otpHash.length === expected.length &&
+        crypto.timingSafeEqual(Buffer.from(c.otpHash, 'hex'), expectedBuf),
+    );
+    if (!matched) {
+      for (const c of active) {
+        c.attempts += 1;
+        await c.save();
+      }
       throw new UnauthorizedException('Invalid OTP code');
     }
-    challenge.consumedAt = new Date();
-    await challenge.save();
+    matched.consumedAt = new Date();
+    await matched.save();
   }
 
   async verifyOtp(dto: {
@@ -366,17 +376,18 @@ export class AuthService {
     }
     await this.verifyOtpChallenge(phone, dto.role, dto.otp);
 
-    let user = await this.userModel.findOne({ phone });
+    let user = await User.findOne({ where: { phone } });
     if (!user) {
-      user = await this.userModel.create({
+      user = User.create({
         phone,
         role: dto.role,
         name: dto.name,
         cityCode: dto.cityCode || 'MYSURU',
       });
-      await this.walletModel.create({ userId: user._id });
+      await user.save();
+      await Wallet.save(Wallet.create({ userId: user.id }));
       if (dto.role === 'CUSTOMER' || dto.role === 'CORPORATE') {
-        await this.customerModel.create({ userId: user._id });
+        await CustomerProfile.save(CustomerProfile.create({ userId: user.id }));
       }
     } else if (ADMIN_ROLE_SET.has(dto.role) && !ADMIN_ROLE_SET.has(user.role)) {
       throw new ForbiddenException('This account is not an administrator account');
@@ -384,27 +395,26 @@ export class AuthService {
     if (user.status === 'SUSPENDED') {
       throw new ForbiddenException('Account suspended');
     }
-    await this.audit('AUTH_OTP_LOGIN', (user as any)._id.toString(), { role: user.role });
+    await this.audit('AUTH_OTP_LOGIN', user.id, { role: user.role });
     return this.issueTokens(user);
   }
 
-  /** Completes admin password login after the e-mailed / texted MFA code is checked. */
   async verifyMfa(identifier: string, otp: string) {
     const query = identifier.includes('@')
       ? { email: identifier.trim().toLowerCase() }
       : { phone: normalizeIndianPhone(identifier) };
-    const user = await this.userModel.findOne(query);
+    const user = await User.findOne({ where: query as any });
     if (!user || !ADMIN_ROLE_SET.has(user.role)) {
       throw new UnauthorizedException('Invalid MFA request');
     }
     await this.verifyOtpChallenge(user.phone, user.role, otp);
     if (user.status === 'SUSPENDED') throw new ForbiddenException('Account suspended');
-    await this.audit('AUTH_MFA_SUCCESS', (user as any)._id.toString());
+    await this.audit('AUTH_MFA_SUCCESS', user.id);
     return this.issueTokens(user);
   }
 
   async resendVerification(userId: string) {
-    const user = await this.userModel.findById(userId);
+    const user = await User.findOneBy({ id: userId });
     if (!user || !user.email) throw new BadRequestException('Add an email address to your profile first');
     if (user.emailVerifiedAt) return { sent: false, message: 'Email is already verified.' };
     const sent = await this.createEmailVerification(user);
@@ -416,16 +426,15 @@ export class AuthService {
 
   async verifyEmail(token: string) {
     const tokenHash = this.hmac(token);
-    const user = await this.userModel.findOne({
-      emailVerificationTokenHash: tokenHash,
-      emailVerificationExpiresAt: { $gt: new Date() },
+    const user = await User.findOne({
+      where: { emailVerificationTokenHash: tokenHash, emailVerificationExpiresAt: MoreThan(new Date()) },
     });
     if (!user) throw new BadRequestException('Verification link is invalid or expired');
     user.emailVerifiedAt = new Date();
     user.emailVerificationTokenHash = undefined;
     user.emailVerificationExpiresAt = undefined;
     await user.save();
-    await this.audit('AUTH_EMAIL_VERIFIED', (user as any)._id.toString());
+    await this.audit('AUTH_EMAIL_VERIFIED', user.id);
     return { verified: true, message: 'Email verified successfully.' };
   }
 
@@ -439,14 +448,16 @@ export class AuthService {
     const query = identifier.includes('@')
       ? { email: identifier.trim().toLowerCase() }
       : { phone: normalizeIndianPhone(identifier) };
-    const user = await this.userModel.findOne(query);
+    const user = await User.findOne({ where: query as any });
     if (user?.email) {
       const raw = crypto.randomBytes(32).toString('hex');
-      await this.resetModel.create({
-        userId: user._id,
-        tokenHash: this.hmac(raw),
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      });
+      await PasswordResetToken.save(
+        PasswordResetToken.create({
+          userId: user.id,
+          tokenHash: this.hmac(raw),
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        }),
+      );
       try {
         await this.messaging.sendEmail(config, {
           to: user.email,
@@ -461,19 +472,17 @@ export class AuthService {
       } catch (err: any) {
         throw new ServiceUnavailableException('Could not send the reset email right now. Try again later.');
       }
-      await this.audit('AUTH_PASSWORD_RESET_REQUESTED', (user as any)._id.toString());
+      await this.audit('AUTH_PASSWORD_RESET_REQUESTED', user.id);
     }
     return { ok: true, message: 'If an account matches, a password reset link has been sent.' };
   }
 
   async resetPassword(token: string, password: string) {
-    const record = await this.resetModel.findOne({
-      tokenHash: this.hmac(token),
-      usedAt: null,
-      expiresAt: { $gt: new Date() },
+    const record = await PasswordResetToken.findOne({
+      where: { tokenHash: this.hmac(token), usedAt: IsNull(), expiresAt: MoreThan(new Date()) },
     });
     if (!record) throw new BadRequestException('Reset link is invalid or expired');
-    const user = await this.userModel.findById(record.userId);
+    const user = await User.findOneBy({ id: record.userId });
     if (!user) throw new BadRequestException('Reset link is invalid or expired');
     user.passwordHash = await bcrypt.hash(password, 12);
     user.failedLoginAttempts = 0;
@@ -481,18 +490,17 @@ export class AuthService {
     await user.save();
     record.usedAt = new Date();
     await record.save();
-    await this.revokeAllRefreshTokens(String(user._id));
-    await this.audit('AUTH_PASSWORD_RESET', (user as any)._id.toString());
+    await this.revokeAllRefreshTokens(user.id);
+    await this.audit('AUTH_PASSWORD_RESET', user.id);
     return { ok: true, message: 'Password updated. Sign in with your new password.' };
   }
 
   async rotateRefreshToken(rawRefresh: string) {
     if (!rawRefresh) throw new UnauthorizedException('Refresh token required');
-    const stored = await this.refreshModel.findOne({ tokenHash: this.hmac(rawRefresh) });
+    const stored = await RefreshToken.findOneBy({ tokenHash: this.hmac(rawRefresh) });
     if (!stored) throw new UnauthorizedException('Invalid or expired refresh token');
     if (stored.revokedAt) {
-      // Reuse of a rotated token: revoke the whole session family.
-      await this.revokeAllRefreshTokens(String(stored.userId));
+      await this.revokeAllRefreshTokens(stored.userId);
       throw new UnauthorizedException('Refresh token has been revoked');
     }
     if (stored.expiresAt < new Date()) {
@@ -500,27 +508,18 @@ export class AuthService {
     }
     stored.revokedAt = new Date();
     await stored.save();
-    const user = await this.userModel.findById(stored.userId);
+    const user = await User.findOneBy({ id: stored.userId });
     if (!user) throw new UnauthorizedException('User not found');
     return this.issueTokens(user);
   }
 
   private async revokeAllRefreshTokens(userId: string) {
-    await this.refreshModel.updateMany(
-      {
-        userId: new Types.ObjectId(userId),
-        $or: [{ revokedAt: null }, { revokedAt: { $exists: false } }],
-      },
-      { $set: { revokedAt: new Date() } },
-    );
+    await RefreshToken.update({ userId }, { revokedAt: new Date() });
   }
 
   async logout(rawRefresh?: string) {
     if (rawRefresh) {
-      await this.refreshModel.updateOne(
-        { tokenHash: this.hmac(rawRefresh), $or: [{ revokedAt: null }, { revokedAt: { $exists: false } }] },
-        { $set: { revokedAt: new Date() } },
-      );
+      await RefreshToken.update({ tokenHash: this.hmac(rawRefresh) }, { revokedAt: new Date() });
     }
     return { ok: true };
   }
@@ -530,7 +529,6 @@ export class AuthService {
     return { ok: true, message: 'Signed out from all devices.' };
   }
 
-  /** Optional Google sign-in: verifies a Google ID token against the configured client ID. */
   async googleLogin(idToken: string) {
     if (!idToken) throw new BadRequestException('idToken is required');
     const policy = await this.integrations.getAuthPolicy();
@@ -545,13 +543,13 @@ export class AuthService {
     } catch {
       throw new UnauthorizedException('Google token could not be verified');
     }
-    if (info?.aud !== policy.googleClientId || !info?.email || info.email_verified !== 'true' && info.email_verified !== true) {
+    if (info?.aud !== policy.googleClientId || !info?.email || (info.email_verified !== 'true' && info.email_verified !== true)) {
       throw new UnauthorizedException('Google token is not valid for this application');
     }
     const email = String(info.email).toLowerCase();
-    let user = await this.userModel.findOne({ email });
+    let user = await User.findOne({ where: { email } });
     if (!user) {
-      user = await this.userModel.create({
+      user = User.create({
         phone: `google-${String(info.sub || crypto.randomBytes(6).toString('hex'))}`,
         email,
         name: info.name || email.split('@')[0],
@@ -559,28 +557,29 @@ export class AuthService {
         cityCode: 'MYSURU',
         emailVerifiedAt: new Date(),
       });
-      await this.walletModel.create({ userId: user._id });
-      await this.customerModel.create({ userId: user._id });
+      await user.save();
+      await Wallet.save(Wallet.create({ userId: user.id }));
+      await CustomerProfile.save(CustomerProfile.create({ userId: user.id }));
     }
     if (user.status === 'SUSPENDED') throw new ForbiddenException('Account suspended');
     return this.issueTokens(user);
   }
 
   async getProfile(userId: string) {
-    const user = await this.userModel.findById(userId).select('-passwordHash');
+    const user = await User.findOneBy({ id: userId });
     if (!user) throw new UnauthorizedException('User not found');
+    user.passwordHash = undefined;
     return user;
   }
 
   async updateProfile(userId: string, dto: { name?: string; email?: string; cityCode?: string }) {
-    const update: Record<string, unknown> = {};
-    if (dto.name !== undefined) update.name = dto.name.trim();
-    if (dto.email !== undefined) update.email = dto.email.trim().toLowerCase() || undefined;
-    if (dto.cityCode !== undefined) update.cityCode = dto.cityCode.trim().toUpperCase();
-    const user = await this.userModel
-      .findByIdAndUpdate(userId, update, { new: true })
-      .select('-passwordHash');
+    const user = await User.findOneBy({ id: userId });
     if (!user) throw new UnauthorizedException('User not found');
+    if (dto.name !== undefined) user.name = dto.name.trim();
+    if (dto.email !== undefined) user.email = dto.email.trim().toLowerCase() || undefined;
+    if (dto.cityCode !== undefined) user.cityCode = dto.cityCode.trim().toUpperCase();
+    await user.save();
+    user.passwordHash = undefined;
     return user;
   }
 }

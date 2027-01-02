@@ -219,12 +219,15 @@ export default function CustomerAccountPage() {
     setBusy(true);
     setMsg(null);
     try {
-      await apiFetch('/api/v1/wallet/withdraw', {
+      const res = await apiFetch<{ payoutReference?: string; testMode?: boolean }>('/api/v1/wallet/withdraw', {
         method: 'POST',
         body: JSON.stringify({ amountInr: Number(withdrawAmt) }),
       });
-      setMsg('Withdrawal request submitted. It will be processed by our finance team.');
+      setMsg(
+        `Money credited to your account using Razorpay${res?.testMode ? ' (Test Mode)' : ''}. Payout reference: ${res?.payoutReference ?? '—'}. See Notifications for the confirmation.`,
+      );
       queryClient.invalidateQueries({ queryKey: ['my-wallet'] });
+      queryClient.invalidateQueries({ queryKey: ['my-notifications'] });
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Withdrawal failed');
     } finally {
@@ -747,7 +750,7 @@ export default function CustomerAccountPage() {
 
             <div className="card p-5 sm:p-6">
               <h2 className="font-display text-base font-extrabold text-ink">Withdraw earnings</h2>
-              <p className="mt-1 text-xs text-charcoal/55">Minimum withdrawal ₹50. Requests are processed by the finance team.</p>
+              <p className="mt-1 text-xs text-charcoal/55">Minimum withdrawal ₹50. Money is credited to your account instantly using Razorpay Test Mode. No approval needed. A message appears in your Notifications after each withdrawal.</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input
                   type="number"
@@ -757,7 +760,7 @@ export default function CustomerAccountPage() {
                   className="input !w-40 !py-2.5 text-sm font-bold"
                 />
                 <button type="button" disabled={busy} onClick={withdraw} className="btn-primary !py-2.5 !text-xs">
-                  <CreditCard className="h-4 w-4" /> Request withdrawal
+                  <CreditCard className="h-4 w-4" /> Withdraw now
                 </button>
               </div>
             </div>
@@ -987,7 +990,7 @@ export default function CustomerAccountPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="card p-5 sm:p-6">
               <div className="flex items-center gap-2 text-base font-extrabold text-ink">
-                <Bot className="h-5 w-5 text-emeraldBrand" /> WRAPSCRAP AI Assistant
+                <Bot className="h-5 w-5 text-emeraldBrand" /> WRAPSCRAP AI Assistant · Gemini
               </div>
               <p className="mt-1 text-xs text-charcoal/55">
                 Ask about your pickup status, material rates or recycling guidelines. The assistant uses

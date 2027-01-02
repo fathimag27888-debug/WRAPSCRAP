@@ -11,11 +11,9 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Model } from 'mongoose';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/guards';
-import { UserDoc } from '../../database/schemas';
+import { User } from '../../database/entities';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { IntegrationConfigService } from './integration-config.service';
 import { IntegrationTestersService } from './integration-testers.service';
@@ -38,7 +36,6 @@ function asObject(body: unknown): Record<string, unknown> {
 export class IntegrationCenterController {
   constructor(
     private service: IntegrationConfigService,
-    @InjectModel(UserDoc.name) private userModel: Model<UserDoc>,
   ) {}
 
   @Get()
@@ -78,7 +75,7 @@ export class IntegrationCenterController {
     }
     let to = typeof body.to === 'string' ? body.to.trim() : '';
     if (!to) {
-      const admin = await this.userModel.findById(req.user.sub).select('email');
+      const admin = await User.findOneBy({ id: req.user.sub });
       to = admin?.email || '';
     }
     if (!to) throw new BadRequestException('Add an email address to your admin account or pass "to"');
@@ -90,7 +87,7 @@ export class IntegrationCenterController {
     const body = asObject(rawBody);
     let to = typeof body.to === 'string' ? body.to.trim() : '';
     if (!to) {
-      const admin = await this.userModel.findById(req.user.sub).select('phone');
+      const admin = await User.findOneBy({ id: req.user.sub });
       to = admin?.phone || '';
     }
     if (!to) throw new BadRequestException('Add a phone number to your admin account or pass "to"');

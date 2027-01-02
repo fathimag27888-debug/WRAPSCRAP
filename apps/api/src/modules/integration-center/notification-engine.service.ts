@@ -1,9 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
 import { RedisService } from '../../common/redis.service';
 import { sanitizeErrorMessage } from '../../common/secrets';
-import { IntegrationLogDoc, NotificationDoc } from '../../database/schemas';
+import { IntegrationLog, Notification } from '../../database/entities';
 import { IntegrationSettingsService, IntegrationConfig } from '../integrations/integration-settings.service';
 import { MessagingService } from '../integrations/messaging.service';
 
@@ -23,6 +21,7 @@ export type NotificationEvent =
   | 'refund.issued'
   | 'pickup.cancelled'
   | 'invoice.issued'
+  | 'wallet.withdrawal'
   | 'admin.alert';
 
 const BRAND = '#0b6b43';
@@ -37,9 +36,12 @@ function escapeHtml(value: unknown): string {
 }
 
 export function wrapWrapscrapEmail(params: { heading: string; bodyHtml: string; ctaLabel?: string; ctaUrl?: string }): string {
+  // Local links look suspicious to mail spam filters and do not work for the customer.
+  const ctaUrl = String(params.ctaUrl || '').trim();
+  const ctaIsLocal = !ctaUrl || /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/i.test(ctaUrl);
   const cta =
-    params.ctaUrl && params.ctaLabel
-      ? `<p style="margin:22px 0 0"><a href="${escapeHtml(params.ctaUrl)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:700;font-size:14px">${escapeHtml(params.ctaLabel)}</a></p>`
+    ctaUrl && !ctaIsLocal && params.ctaLabel
+      ? `<p style="margin:22px 0 0"><a href="${escapeHtml(ctaUrl)}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:12px;font-weight:700;font-size:14px">${escapeHtml(params.ctaLabel)}</a></p>`
       : '';
   return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f8f6;font-family:Arial,Helvetica,sans-serif;color:#14231c">
   <table role="presentation" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #dcebe2;border-radius:16px;overflow:hidden">
@@ -192,6 +194,20 @@ export function renderEmailTemplate(
           bodyHtml: p(`Hi ${name}, invoice ${escapeHtml(data.invoiceNumber || '')} for ₹${escapeHtml(data.totalInr ?? 0)} is attached.`),
         }),
       };
+    case 'wallet.withdrawal':
+      return {
+        subject: `₹${escapeHtml(data.amountInr ?? 0)} credited to your account via Razorpay — WRAPSCRAP`,
+        html: wrapWrapscrapEmail({
+          heading: 'Money credited to your account',
+          bodyHtml:
+            p(`Hi ${name}, ₹${escapeHtml(data.amountInr ?? 0)} from your WRAPSCRAP wallet is credited to your account using Razorpay.`) +
+            p(`Payout reference: ${escapeHtml(data.payoutReference || '—')}.`) +
+            (data.balanceInr !== undefined ? p(`Remaining withdrawable balance: ₹${escapeHtml(data.balanceInr)}.`) : '') +
+            (data.testMode ? p('This payout was sent in Razorpay Test Mode. No real money moved.') : ''),
+          ctaLabel: 'Open Wallet',
+          ctaUrl: data.ctaUrl,
+        }),
+      };
     case 'admin.alert':
     default:
       return {
@@ -222,6 +238,8 @@ export function renderSmsTemplate(event: NotificationEvent, data: Record<string,
       return `WRAPSCRAP: Pickup ${data.bookingRef || ''} cancelled. You can book again any time.`;
     case 'valuation.ready':
       return `WRAPSCRAP: Final valuation for ${data.bookingRef || 'your pickup'} is Rs.${data.actualValueInr ?? 0}. Approve it in your account.`;
+    case 'wallet.withdrawal':
+      return `WRAPSCRAP: Rs.${data.amountInr ?? 0} credited to your account using Razorpay. Ref: ${data.payoutReference || '-'}.`;
     case 'admin.alert':
       return `WRAPSCRAP Admin: ${data.message || 'An alert needs attention.'}`.slice(0, 300);
     default:
@@ -244,8 +262,6 @@ export class NotificationEngineService {
   private readonly logger = new Logger(NotificationEngineService.name);
 
   constructor(
-    @InjectModel(NotificationDoc.name) private notificationModel: Model<NotificationDoc>,
-    @InjectModel(IntegrationLogDoc.name) private logModel: Model<IntegrationLogDoc>,
     private settings: IntegrationSettingsService,
     private messaging: MessagingService,
     private redis: RedisService,
@@ -272,15 +288,15 @@ export class NotificationEngineService {
     message: string;
     metadata?: Record<string, unknown>;
   }) {
-    await this.logModel
-      .create({
+    await IntegrationLog.save(
+      IntegrationLog.create({
         provider: 'notification',
         action: `${entry.channel}:${entry.event}`,
         outcome: entry.outcome,
         message: entry.message,
         metadata: entry.metadata || {},
-      })
-      .catch(() => undefined);
+      }),
+    ).catch(() => undefined);
   }
 
   async dispatch(input: DispatchInput): Promise<Record<string, unknown>> {
@@ -302,13 +318,15 @@ export class NotificationEngineService {
     if (channels.includes('in_app') && input.userId) {
       try {
         const template = renderEmailTemplate(input.event, data);
-        await this.notificationModel.create({
-          userId: new Types.ObjectId(input.userId),
-          channel: 'IN_APP',
-          title: template.subject,
-          body: renderSmsTemplate(input.event, data),
-          deliveryStatus: 'SENT',
-        });
+        await Notification.save(
+          Notification.create({
+            userId: input.userId,
+            channel: 'IN_APP',
+            title: template.subject,
+            body: renderSmsTemplate(input.event, data),
+            deliveryStatus: 'SENT',
+          }),
+        );
         await this.logDelivery({ event: input.event, channel: 'in_app', outcome: 'success', message: template.subject });
         results.inApp = { sent: true };
       } catch (err) {

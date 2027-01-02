@@ -1,3 +1,5 @@
+import { INDIA_CITIES } from '@wrapscrap/config';
+
 export type CategoryIconKey =
   | 'newspaper'
   | 'book'
@@ -15,6 +17,12 @@ export type CategoryIconKey =
   | 'leaf'
   | 'factory';
 
+export interface CatalogItemExample {
+  name: string;
+  /** Base material for pricing. Defaults to the first material of the category. */
+  materialSlug?: string;
+}
+
 export interface CatalogCategory {
   slug: string;
   name: string;
@@ -28,6 +36,8 @@ export interface CatalogCategory {
   rejected: string[];
   quality: string[];
   pickups: string[];
+  /** Common item types in this category. Customers can also add a custom item. */
+  examples: CatalogItemExample[];
   inspection?: boolean;
 }
 
@@ -45,6 +55,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Soiled or oily paper', 'Wet paper', 'Wax-coated wrappers', 'Paper mixed with plastic'],
     quality: ['Keep completely dry', 'Bundle or stack neatly', 'Remove plastic covers and rubber bands'],
     pickups: ['Instant Pickup', 'Scheduled Pickup', 'Recurring Pickup'],
+    examples: [
+      { name: 'Daily newspaper' },
+      { name: 'Sunday newspaper' },
+      { name: 'Weekly magazine' },
+      { name: 'Office newsletter' },
+      { name: 'Old periodicals' },
+      { name: 'Glossy magazine' },
+      { name: 'Paper supplement' },
+      { name: 'Brochures & pamphlets' },
+    ],
   },
   {
     slug: 'books-notebooks',
@@ -59,6 +79,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Mouldy or water-damaged books', 'Books with heavy plastic lamination', 'Spiral binding with metal waste mixed in'],
     quality: ['Bundle in boxes or stacks', 'Keep dry', 'Spiral/binder clips accepted with paper'],
     pickups: ['Instant Pickup', 'Scheduled Pickup'],
+    examples: [
+      { name: 'Old textbook' },
+      { name: 'School notebook' },
+      { name: 'Novel' },
+      { name: 'Office register' },
+      { name: 'Storybook' },
+      { name: 'Study guide' },
+      { name: 'Atlas & dictionary' },
+      { name: 'Spiral notebook' },
+    ],
   },
   {
     slug: 'cardboard-cartons',
@@ -73,6 +103,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Wet or rotten cardboard', 'Waxed/oil-stained packaging', 'Cardboard with foam or bubble wrap stuck on'],
     quality: ['Flatten all boxes', 'Remove tape, foam and bubble wrap', 'Stack in bundles'],
     pickups: ['Instant Pickup', 'Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'Shipping carton' },
+      { name: 'Online order box' },
+      { name: 'Moving box' },
+      { name: 'Paperboard box' },
+      { name: 'Tissue roll core' },
+      { name: 'Kraft paper bag' },
+      { name: 'Cereal box' },
+      { name: 'Packaging carton' },
+    ],
   },
   {
     slug: 'plastic-bottles',
@@ -87,6 +127,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Bottles with liquid inside', 'Hazardous chemical containers', 'Polythene bags & wrappers', 'Hoses and mixed PVC'],
     quality: ['Rinse and drain all bottles', 'Remove caps labels where easy', 'Crush bottles to save space'],
     pickups: ['Instant Pickup', 'Scheduled Pickup', 'Recurring Pickup'],
+    examples: [
+      { name: 'Water bottle' },
+      { name: 'Cold-drink bottle' },
+      { name: 'Milk jug' },
+      { name: 'Cooking oil bottle' },
+      { name: 'Detergent bottle' },
+      { name: 'Shampoo bottle' },
+      { name: 'Plastic food container' },
+      { name: 'Soft drink bottle' },
+    ],
   },
   {
     slug: 'plastic-containers',
@@ -101,6 +151,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Wet or food-filled containers', 'Medical plastics and syringes', 'PVC pipes mixed with metal joints'],
     quality: ['Empty and clean', 'Separate clean rigid plastic from soft plastic'],
     pickups: ['Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'Plastic bucket' },
+      { name: 'Storage box' },
+      { name: 'Plastic chair' },
+      { name: 'Plastic crate' },
+      { name: 'Plastic dustbin' },
+      { name: 'PVC pipe fitting' },
+      { name: 'Plastic tub' },
+      { name: 'PP container' },
+    ],
   },
   {
     slug: 'iron-steel',
@@ -115,6 +175,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Rusty scrap mixed with concrete', 'Pressurised gas cylinders', 'Scrap with asbestos lining'],
     quality: ['Keep separated from other metals', 'Remove plastic and concrete where possible'],
     pickups: ['Instant Pickup', 'Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'Iron grill' },
+      { name: 'Iron gate' },
+      { name: 'Steel pipe' },
+      { name: 'Steel rod' },
+      { name: 'Old iron utensil' },
+      { name: 'Iron frame' },
+      { name: 'Steel almirah' },
+      { name: 'Cookware' },
+    ],
   },
   {
     slug: 'aluminium',
@@ -129,6 +199,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Cans with liquid or sealed content', 'Aluminium painted heavily with tar', 'Mixed with steel or plastic fittings'],
     quality: ['Rinse cans', 'Remove non-metal fittings', 'Keep separate from iron and copper'],
     pickups: ['Instant Pickup', 'Scheduled Pickup'],
+    examples: [
+      { name: 'Aluminium can' },
+      { name: 'Aluminium foil' },
+      { name: 'Aluminium tray' },
+      { name: 'Aluminium window frame' },
+      { name: 'Aluminium door frame' },
+      { name: 'Aluminium ladder' },
+      { name: 'Aluminium cooker' },
+      { name: 'Aluminium sheet' },
+    ],
   },
   {
     slug: 'copper',
@@ -143,6 +223,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Burnt or oil-soaked wire', 'Mixed cables with unknown insulation', 'Sealed electronics not inspected'],
     quality: ['Separate copper from brass', 'Cut long cables neatly', 'Inspection may be required for value'],
     pickups: ['Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'Copper wire' },
+      { name: 'Electric motor' },
+      { name: 'Brass tap' },
+      { name: 'Brass fitting' },
+      { name: 'Copper utensil' },
+      { name: 'Copper coil' },
+      { name: 'Brass statue' },
+      { name: 'Copper pipe' },
+    ],
     inspection: true,
   },
   {
@@ -158,6 +248,18 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Broken glass shards', 'Mirrors, windows and toughened glass', 'Ceramic and crockery'],
     quality: ['Rinse bottles and remove caps', 'Wrap broken glass separately and mark as fragile'],
     pickups: ['Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'Glass bottle' },
+      { name: 'Glass jar' },
+      { name: 'Glass vase' },
+      { name: 'Glass vessel' },
+      { name: 'Glass window' },
+      { name: 'Glass table top' },
+      { name: 'Glass bowl' },
+      { name: 'Glass tumbler' },
+      { name: 'Perfume bottle' },
+      { name: 'Mirror glass' },
+    ],
   },
   {
     slug: 'electronic-waste',
@@ -172,6 +274,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Leaking or swollen batteries', 'Medical or industrial radioactive devices', 'Electronics with hazardous liquids'],
     quality: ['Back up and wipe personal data', 'Do not crush batteries', 'Keep accessories together'],
     pickups: ['Scheduled Pickup', 'E-Waste Special Pickup'],
+    examples: [
+      { name: 'Smartphone', materialSlug: 'phones-batteries' },
+      { name: 'Tablet', materialSlug: 'phones-batteries' },
+      { name: 'Charger', materialSlug: 'phones-batteries' },
+      { name: 'Power bank', materialSlug: 'phones-batteries' },
+      { name: 'Cables & adapters', materialSlug: 'phones-batteries' },
+      { name: 'Laptop', materialSlug: 'laptops-computers' },
+      { name: 'Desktop computer', materialSlug: 'laptops-computers' },
+      { name: 'Computer monitor', materialSlug: 'laptops-computers' },
+    ],
     inspection: true,
   },
   {
@@ -187,6 +299,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Live or energised wires', 'Cables with hazardous coatings', 'Mixed unknown wiring clusters'],
     quality: ['Coil neatly and tie with twine', 'Ensure power is disconnected', 'Final value based on copper yield inspection'],
     pickups: ['Scheduled Pickup', 'Bulk Pickup'],
+    examples: [
+      { name: 'House wiring cable' },
+      { name: 'Extension cord' },
+      { name: 'Charger cable' },
+      { name: 'USB cable' },
+      { name: 'Copper wire coil' },
+      { name: 'Appliance power cord' },
+      { name: 'Industrial cable off-cut' },
+      { name: 'Coaxial cable' },
+    ],
     inspection: true,
   },
   {
@@ -202,6 +324,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Appliances leaking refrigerant or oil', 'Commercial kitchen equipment with grease', 'Medical appliances'],
     quality: ['Empty and wipe the appliance', 'Remove water hoses and accessories', 'Final value after on-site inspection'],
     pickups: ['Scheduled Pickup', 'Bulky Pickup'],
+    examples: [
+      { name: 'Refrigerator', materialSlug: 'appliances' },
+      { name: 'Washing machine', materialSlug: 'appliances' },
+      { name: 'Air conditioner', materialSlug: 'appliances' },
+      { name: 'Microwave oven', materialSlug: 'appliances' },
+      { name: 'Ceiling fan', materialSlug: 'appliances' },
+      { name: 'Mixer grinder', materialSlug: 'appliances' },
+      { name: 'Sofa', materialSlug: 'bulky-furniture-appliances' },
+      { name: 'Mattress', materialSlug: 'bulky-furniture-appliances' },
+    ],
     inspection: true,
   },
   {
@@ -217,6 +349,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Wet or kitchen waste mixed in', 'Hazardous / medical / sanitary waste', 'E-waste and batteries mixed in dry bags'],
     quality: ['Segregate dry from wet', 'Bag securely and keep dry', 'Disposal fee applies per kg'],
     pickups: ['Scheduled Pickup', 'Recurring Pickup', 'Apartment Collection'],
+    examples: [
+      { name: 'Mixed dry waste bag' },
+      { name: 'Packaging wrapper' },
+      { name: 'Plastic packet' },
+      { name: 'Non-recyclable dry junk' },
+      { name: 'Dry waste bag' },
+      { name: 'Old sponge' },
+      { name: 'Broken plastic item' },
+      { name: 'Sanitary-free dry bag' },
+    ],
   },
   {
     slug: 'organic-waste',
@@ -231,6 +373,16 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Plastic bags and wrappers', 'Meat/bones in large quantities', 'Chemical or hazardous liquids'],
     quality: ['Drain excess liquid', 'Use compostable or reusable bags', 'Disposal fee applies per kg'],
     pickups: ['Scheduled Pickup', 'Recurring Pickup', 'Apartment Collection'],
+    examples: [
+      { name: 'Vegetable peels' },
+      { name: 'Fruit peels' },
+      { name: 'Food leftovers' },
+      { name: 'Garden leaves' },
+      { name: 'Grass clippings' },
+      { name: 'Tea grounds' },
+      { name: 'Coffee grounds' },
+      { name: 'Flower waste' },
+    ],
   },
   {
     slug: 'bulk-industrial-scrap',
@@ -245,9 +397,54 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
     rejected: ['Hazardous industrial chemical waste', 'Asbestos or contaminated material', 'Unverified sealed drums'],
     quality: ['Bulk team confirms quote on site', 'Minimum lot applies', 'Provide inventory summary in notes'],
     pickups: ['Bulk Pickup', 'Commercial Pickup'],
+    examples: [
+      { name: 'Factory scrap' },
+      { name: 'Warehouse scrap' },
+      { name: 'Construction metal off-cut' },
+      { name: 'Packaging lot' },
+      { name: 'Steel off-cut' },
+      { name: 'Mixed recyclable lot' },
+      { name: 'Industrial packaging' },
+      { name: 'Bulk scrap lot' },
+    ],
     inspection: true,
   },
 ];
+
+const ITEM_DESCRIPTION_RULES: Array<[RegExp, string]> = [
+  [/newspaper/i, 'Dry newspapers, folded or bundled. Remove plastic covers and keep away from moisture.'],
+  [/magazine|periodical/i, 'Printed magazines or periodicals. Keep dry and remove plastic wrapping.'],
+  [/newsletter|brochure|pamphlet|supplement/i, 'Printed paper inserts, brochures or supplements. Bundle them cleanly.'],
+  [/textbook|guide|atlas|dictionary|novel|storybook/i, 'Books in usable or bundled condition. Keep dry and remove plastic covers.'],
+  [/notebook|register/i, 'Notebooks or registers with paper pages. Spiral binding is accepted with paper.'],
+  [/carton|box|packaging/i, 'Cardboard boxes or packaging cartons. Flatten them and remove tape and foam.'],
+  [/tissue|kraft/i, 'Paper cores, bags or tissue rolls. Keep dry and free of plastic.'],
+  [/cold-drink|soft drink|water bottle/i, 'PET beverage bottles. Rinse, drain and crush to save space.'],
+  [/milk jug|oil bottle|detergent|shampoo/i, 'HDPE or rigid plastic containers. Empty and rinse before pickup.'],
+  [/food container/i, 'Clean food-grade plastic container. Remove food residue and liquids.'],
+  [/bucket|tub|storage box|crate|dustbin|chair|container|pipe fitting/i, 'Rigid household plastic item. Empty it and keep separate from soft plastic.'],
+  [/grill|gate|pipe|rod|utensil|frame|almirah|cookware/i, 'Iron or steel scrap. Keep separate from other metals and remove plastic parts.'],
+  [/aluminium|foil|tray|ladder|sheet/i, 'Aluminium scrap. Rinse cans and remove steel or plastic fittings.'],
+  [/copper wire|copper coil|copper pipe|copper utensil|brass/i, 'Copper or brass scrap with high resale value. Separate from other metals.'],
+  [/motor/i, 'Electric motor with copper windings. Final value is fixed after inspection.'],
+  [/glass|vase|vessel|tumbler|mirror/i, 'Intact glass item. Rinse, remove caps and wrap fragile pieces separately.'],
+  [/smartphone|tablet/i, 'Phone or tablet. Back up and wipe your data before pickup.'],
+  [/laptop|desktop|monitor/i, 'Computer or monitor. Back up and wipe personal data before pickup.'],
+  [/charger|power bank|cable|adapter/i, 'Chargers, power banks or cables. Keep them together and do not crush batteries.'],
+  [/refrigerator|washing machine|air conditioner|microwave|fan|mixer|sofa|mattress/i, 'Bulky appliance or furniture item. Empty it and keep accessories together. Inspection may apply.'],
+  [/wire|cord|off-cut|coaxial/i, 'Electrical cable or wire. Disconnect power and coil neatly before pickup.'],
+  [/dry waste|wrapper|packet|sponge|junk|plastic item/i, 'Non-recyclable dry household waste. Bag it securely and keep it dry.'],
+  [/peel|leftover|leaves|grass|tea|coffee|flower/i, 'Compostable kitchen or garden waste. Drain excess liquid and use a clean bag.'],
+  [/factory|warehouse|industrial|construction|steel off-cut|recyclable lot/i, 'Bulk industrial scrap lot. Add an inventory summary and weight estimate in the description.'],
+];
+
+/** A plain-language description for a waste item example. */
+export function describeWasteItem(name: string, category: CatalogCategory): string {
+  for (const [pattern, description] of ITEM_DESCRIPTION_RULES) {
+    if (pattern.test(name)) return description;
+  }
+  return `${category.shortDesc.replace(/\.$/, '')}. Keep it clean and dry for pickup.`;
+}
 
 export function findCategory(slug: string): CatalogCategory | undefined {
   return CATALOG_CATEGORIES.find((c) => c.slug === slug);
@@ -257,11 +454,8 @@ export function categoryForMaterialSlug(slug: string): CatalogCategory | undefin
   return CATALOG_CATEGORIES.find((c) => c.materialSlugs.includes(slug));
 }
 
-export const CITY_OPTIONS = [
-  { code: 'MYSURU', name: 'Mysuru', state: 'Karnataka', defaultPincode: '570017' },
-  { code: 'BENGALURU', name: 'Bengaluru', state: 'Karnataka', defaultPincode: '560001' },
-  { code: 'MANGALURU', name: 'Mangaluru', state: 'Karnataka', defaultPincode: '575001' },
-];
+/** All cities of India (every state and union territory) for the city picker. */
+export const CITY_OPTIONS = INDIA_CITIES;
 
 export const MATERIAL_ART: Record<string, { visual: string; icon: CategoryIconKey }> = {
   'household-mixed-waste': { visual: 'from-lime-50 to-green-100', icon: 'trash' },

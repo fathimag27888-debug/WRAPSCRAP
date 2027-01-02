@@ -25,6 +25,7 @@ logs/
 uploads/
 *.sqlite
 *.db
+.mongodb-data/
 
 # IDE and OS files
 .idea/

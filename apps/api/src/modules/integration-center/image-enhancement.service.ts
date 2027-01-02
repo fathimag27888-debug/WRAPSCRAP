@@ -1,10 +1,8 @@
 import { BadRequestException, Injectable, Module, Post, Body, Req, UseGuards, Controller, ServiceUnavailableException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Model } from 'mongoose';
 import { JwtAuthGuard } from '../../common/guards';
 import { decryptJson, sanitizeErrorMessage } from '../../common/secrets';
-import { IntegrationConfigDoc, IntegrationLogDoc } from '../../database/schemas';
+import { IntegrationConfig, IntegrationLog } from '../../database/entities';
 import { IntegrationCenterModule } from './integration-center.module';
 
 /**
@@ -13,10 +11,7 @@ import { IntegrationCenterModule } from './integration-center.module';
  */
 @Injectable()
 export class ImageEnhancementService {
-  constructor(
-    @InjectModel(IntegrationConfigDoc.name) private configModel: Model<IntegrationConfigDoc>,
-    @InjectModel(IntegrationLogDoc.name) private logModel: Model<IntegrationLogDoc>,
-  ) {}
+  constructor() {}
 
   async enhance(input: { imageUrl: string; consent: boolean; userId?: string }) {
     if (!input.consent) {
@@ -25,7 +20,7 @@ export class ImageEnhancementService {
     if (!input.imageUrl || !/^https?:\/\//.test(input.imageUrl)) {
       throw new BadRequestException('A public http(s) imageUrl is required');
     }
-    const doc = await this.configModel.findOne({ provider: 'image-enhancement', isEnabled: true, isValidated: true });
+    const doc = await IntegrationConfig.findOne({ where: { provider: 'image-enhancement', isEnabled: true, isValidated: true } });
     if (!doc) {
       throw new ServiceUnavailableException('Image enhancement is not configured and activated.');
     }
@@ -77,9 +72,7 @@ export class ImageEnhancementService {
   }
 
   private async log(actorId: string | undefined, outcome: 'success' | 'failure', message: string, metadata: Record<string, unknown>) {
-    await this.logModel
-      .create({ provider: 'image-enhancement', action: 'enhance', outcome, message, metadata, actorId })
-      .catch(() => undefined);
+    await IntegrationLog.save(IntegrationLog.create({ provider: 'image-enhancement', action: 'enhance', outcome, message, metadata, actorId })).catch(() => undefined);
   }
 }
 

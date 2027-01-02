@@ -221,6 +221,9 @@ export default function LoginPage() {
       {otpInfo?.devOtp && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
           Development OTP: <span className="font-mono text-sm font-extrabold">{otpInfo.devOtp}</span>
+          <span className="mt-0.5 block text-[10px] text-amber-800/80">
+            Use this code. It matches the code sent to your email or mobile.
+          </span>
         </div>
       )}
       <div>
@@ -274,17 +277,7 @@ export default function LoginPage() {
             <span className="font-bold text-ink">{mfa.role.replace(/_/g, ' ')}</span> · code sent to{' '}
             <span className="font-semibold">{mfa.identifier}</span> via {otpInfo?.delivery === 'sms' ? 'SMS' : 'email'}
           </div>
-          {otpBox(
-            handleVerifyMfa,
-            'Verify & sign in',
-            'mfa',
-            () => {
-              setMfa(null);
-              setOtp('');
-              setMode('password');
-              setSuccess(null);
-            },
-          )}
+          {otpBox(handleVerifyMfa, 'Verify & sign in', 'mfa')}
           <button
             type="button"
             onClick={() => {

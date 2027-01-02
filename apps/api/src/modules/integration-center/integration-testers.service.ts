@@ -72,6 +72,8 @@ export class IntegrationTestersService {
         return this.testBrevoSms(ctx);
       case 'razorpay':
         return this.testRazorpay(ctx);
+      case 'gemini':
+        return this.testGemini(ctx);
       case 'image-enhancement':
         return this.testImageEnhancement(ctx);
       case 'auth-otp':
@@ -234,19 +236,16 @@ export class IntegrationTestersService {
   }
 
   private async testRazorpay(ctx: TesterContext): Promise<TesterResult> {
-    const mode = String(ctx.publicConfiguration.mode || 'test') === 'live' ? 'live' : 'test';
-    const keyId = String(ctx.publicConfiguration[`${mode}KeyId`] || '').trim();
-    const keySecret = String(ctx.credentials[`${mode}KeySecret`] || '').trim();
-    const webhookSecret = String(ctx.credentials[`${mode}WebhookSecret`] || '').trim();
+    const keyId = String(ctx.publicConfiguration.testKeyId || '').trim();
+    const keySecret = String(ctx.credentials.testKeySecret || '').trim();
     if (!keyId || !keySecret) {
-      return { ok: false, healthStatus: 'not_configured', message: `Enter the Razorpay ${mode} key ID and key secret.` };
+      return { ok: false, healthStatus: 'not_configured', message: 'Enter the Razorpay Test Key ID and Test Key Secret.' };
     }
-    const expectedPrefix = mode === 'live' ? 'rzp_live_' : 'rzp_test_';
-    if (!keyId.startsWith(expectedPrefix)) {
+    if (!keyId.startsWith('rzp_test_')) {
       return {
         ok: false,
         healthStatus: 'authentication_failed',
-        message: `This key ID does not look like a Razorpay ${mode} key (expected prefix ${expectedPrefix}). Test and live credentials stay separate.`,
+        message: 'Use the Razorpay Test Key ID only. It starts with rzp_test_.',
       };
     }
     const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
@@ -262,11 +261,49 @@ export class IntegrationTestersService {
       return {
         ok: true,
         healthStatus: 'connected',
-        message: `Razorpay ${mode} keys are valid.${webhookSecret ? '' : ' Add the webhook secret to verify webhook signatures.'}`,
-        details: { mode, keyId, webhookConfigured: Boolean(webhookSecret) },
+        message: 'Razorpay test keys are valid.',
+        details: { mode: 'test', keyId },
       };
     } catch (err) {
       return networkFailure(err, [keySecret]);
+    }
+  }
+
+  private async testGemini(ctx: TesterContext): Promise<TesterResult> {
+    const apiKey = String(ctx.credentials.apiKey || '').trim();
+    const model = String(ctx.publicConfiguration.model || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+    if (!apiKey) {
+      return { ok: false, healthStatus: 'not_configured', message: 'Enter the Gemini API key.' };
+    }
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: connected' }] }],
+            generationConfig: { temperature: 0, maxOutputTokens: 128 },
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok) {
+        const message = data?.error?.message || `Gemini rejected the request (HTTP ${res.status}).`;
+        if (res.status === 400 && /model/i.test(message)) {
+          return { ok: false, healthStatus: 'disconnected', message: `${message} Check the model name.` };
+        }
+        return classifyStatus(res.status, message);
+      }
+      const reply = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      return {
+        ok: true,
+        healthStatus: 'connected',
+        message: `Gemini replied${reply ? `: ${reply}` : ' successfully'}.`,
+        details: { model },
+      };
+    } catch (err) {
+      return networkFailure(err, [apiKey]);
     }
   }
 
